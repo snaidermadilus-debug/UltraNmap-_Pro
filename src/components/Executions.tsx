@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Activity, StopCircle, ChevronRight, RefreshCw, AlertTriangle } from 'lucide-react';
 import { apiFetch } from '../utils/api';
 import { formatDuration, formatSeconds } from '../utils/format';
@@ -34,18 +34,25 @@ export default function Executions({ onSelect }: ExecutionsProps) {
   const [jobs, setJobs] = useState<ScanJob[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const inFlightRef = useRef(false);
 
   const fetchJobs = useCallback(async () => {
-    const res = await apiFetch<ScanJob[]>('/api/history');
-    if (res.aborted) return;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const res = await apiFetch<ScanJob[]>('/api/history');
+      if (res.aborted) return;
 
-    if (res.success && Array.isArray(res.data)) {
-      setJobs(res.data);
-      setError(null);
-    } else {
-      setError(res.error || 'Não foi possível listar as auditorias.');
+      if (res.success && Array.isArray(res.data)) {
+        setJobs(res.data);
+        setError(null);
+      } else {
+        setError(res.error || 'Não foi possível listar as auditorias.');
+      }
+      setLoading(false);
+    } finally {
+      inFlightRef.current = false;
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -89,7 +96,11 @@ export default function Executions({ onSelect }: ExecutionsProps) {
         </div>
       )}
 
-      {jobs.length === 0 ? (
+      {loading && jobs.length === 0 ? (
+        <div className="bg-zinc-950 p-6 rounded-xl border border-zinc-800 text-center text-emerald-400 text-xs">
+          [ CARREGANDO AUDITORIAS... ]
+        </div>
+      ) : jobs.length === 0 ? (
         <div className="bg-zinc-950 p-6 rounded-xl border border-zinc-800 text-center text-zinc-600 text-xs">
           NENHUMA AUDITORIA REGISTRADA EM MEMÓRIA
         </div>

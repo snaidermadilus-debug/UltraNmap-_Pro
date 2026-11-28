@@ -310,7 +310,7 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
 
                   {requiresRoot && !isRoot && (
                     <span className={`text-[8px] font-bold px-1 py-0.2 rounded border shrink-0 ${isSelected ? 'bg-black text-amber-300 border-black' : 'bg-amber-950/80 text-amber-300 border-amber-800'}`}>
-                      CONNECT
+                      ROOT
                     </span>
                   )}
                 </div>
@@ -359,10 +359,10 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
         className="w-full bg-emerald-400 hover:bg-emerald-300 text-black p-3.5 rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-xl shadow-emerald-950/50 active:scale-95 transition-all tracking-wider uppercase cursor-pointer disabled:opacity-50"
       >
         {loading ? (
-          <div className="flex items-center gap-2">
+          <span className="flex items-center gap-2">
             <RefreshCw size={16} className="animate-spin" />
             INICIANDO AUDITORIA...
-          </div>
+          </span>
         ) : (
           <>
             <Play size={16} fill="currentColor" /> INICIAR SCAN

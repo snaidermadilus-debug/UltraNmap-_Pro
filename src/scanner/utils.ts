@@ -1,10 +1,17 @@
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
 
 export const JOB_ID_REGEX = /^[A-Za-z0-9-]{1,64}$/;
 
 export function getDataDir(): string {
-  return path.resolve(process.env.ULTRA_DATA_DIR || 'data');
+  if (process.env.ULTRA_DATA_DIR) {
+    return path.resolve(process.env.ULTRA_DATA_DIR);
+  }
+  if (process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME) {
+    return path.join(os.tmpdir(), 'ultra-nmap-data');
+  }
+  return path.resolve('data');
 }
 
 export function getOutputsDir(): string {

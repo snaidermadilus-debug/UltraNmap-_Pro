@@ -1,4 +1,4 @@
-import { spawn, execSync, ChildProcess } from 'child_process';
+import { spawn, execFileSync, ChildProcess } from 'child_process';
 import fs from 'fs/promises';
 import { readDb, updateDb, appendLog } from '../db/db.js';
 import { parseNmapXML } from './parser.js';
@@ -20,7 +20,10 @@ export function canUseRawSockets(): boolean {
   if (cachedRawSocketSupport !== null) return cachedRawSocketSupport;
 
   try {
-    execSync('nmap --privileged -sS 127.0.0.1 -p 80 --max-retries 0 --host-timeout 400ms >/dev/null 2>&1');
+    execFileSync('nmap', ['--privileged', '-sS', '127.0.0.1', '-p', '80', '--max-retries', '0', '--host-timeout', '400ms'], {
+      stdio: 'ignore',
+      timeout: 1500
+    });
     cachedRawSocketSupport = true;
   } catch {
     cachedRawSocketSupport = false;
@@ -67,6 +70,7 @@ export function validateTarget(target: string): boolean {
   const cidrMatch = clean.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?:\/(\d{1,2}))?$/);
   if (cidrMatch) {
     const [, o1, o2, o3, o4, prefixStr] = cidrMatch;
+    if ([o1, o2, o3, o4].some((o) => o.length > 1 && o.startsWith('0'))) return false;
     const octets = [Number(o1), Number(o2), Number(o3), Number(o4)];
     if (octets.some((o) => Number.isNaN(o) || o < 0 || o > 255)) return false;
 
@@ -373,13 +377,14 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
   let nmapAvailable = false;
 
   try {
-    execSync('nmap --version 2>/dev/null', { env: process.env });
+    execFileSync('nmap', ['--version'], { env: process.env, stdio: 'ignore', timeout: 2000 });
     nmapAvailable = true;
   } catch {
     nmapAvailable = false;
   }
 
   if (!nmapAvailable) {
+    cancelledJobs.delete(jobId);
     const msg = 'Nmap não encontrado no PATH do sistema. Instale o pacote nmap para executar auditorias.';
     await updateDb((database) => {
       const j = database.jobs.find((item) => item.id === jobId);
@@ -405,8 +410,9 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
 
   let nmap: ChildProcess;
   try {
-    nmap = spawn('nmap', args, { detached: true });
+    nmap = spawn('nmap', args, { detached: true, windowsHide: true });
   } catch (spawnErr: any) {
+    cancelledJobs.delete(jobId);
     const errMsg = `Falha ao iniciar processo Nmap: ${spawnErr?.message || String(spawnErr)}`;
     await updateDb((database) => {
       const j = database.jobs.find((item) => item.id === jobId);
@@ -434,8 +440,10 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
   let stdout = '';
   let stderr = '';
   let isTruncated = false;
+  let isStderrTruncated = false;
   let timedOut = false;
   const MAX_STDOUT_BYTES = 5 * 1024 * 1024; // 5 MB
+  const MAX_STDERR_BYTES = 256 * 1024; // 256 KB
 
   const timeoutMin = process.env.SCAN_TIMEOUT_MIN ? Number(process.env.SCAN_TIMEOUT_MIN) : 30;
   const timeoutMs = (Number.isNaN(timeoutMin) || timeoutMin <= 0 ? 30 : timeoutMin) * 60 * 1000;
@@ -447,14 +455,17 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
     timedOut = true;
     stderr += `\nTimeout de execução excedido (${timeoutMin} min).`;
     activeProcesses.delete(jobId);
+    cancelledJobs.delete(jobId);
     await killProcessGroupGraceful(nmap);
 
+    let savedTimeoutPath: string | null = null;
     if (stdout) {
       const outputPath = resolveOutputPath(jobId);
       if (outputPath) {
         try {
           await fs.mkdir(getOutputsDir(), { recursive: true });
           await fs.writeFile(outputPath, stdout, 'utf-8');
+          savedTimeoutPath = outputPath;
         } catch (e) {
           console.error('[OUTPUT WRITE ERROR]', e);
         }
@@ -465,7 +476,8 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
       const currentJob = database.jobs.find((j) => j.id === jobId);
       if (currentJob && currentJob.status !== 'cancelled') {
         currentJob.status = 'failed';
-        currentJob.stdout = stdout.length > 200 * 1024 ? stdout.substring(0, 200 * 1024) : stdout;
+        currentJob.outputPath = savedTimeoutPath;
+        delete currentJob.stdout;
         currentJob.stderr = stderr.trim();
         currentJob.end_time = new Date().toISOString();
       }
@@ -489,7 +501,13 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
   });
 
   nmap.stderr?.on('data', (data) => {
-    stderr += data.toString();
+    if (stderr.length < MAX_STDERR_BYTES) {
+      stderr += data.toString();
+      if (stderr.length >= MAX_STDERR_BYTES && !isStderrTruncated) {
+        isStderrTruncated = true;
+        stderr = stderr.substring(0, MAX_STDERR_BYTES) + '\nAviso: Saída stderr truncada após 256KB.';
+      }
+    }
   });
 
   nmap.on('error', async (err: NodeJS.ErrnoException) => {
@@ -508,12 +526,13 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
 
     await updateDb((database) => {
       const currentJob = database.jobs.find((j) => j.id === jobId);
-      if (currentJob && currentJob.status !== 'cancelled') {
+      if (currentJob && currentJob.status !== 'cancelled' && !cancelledJobs.has(jobId)) {
         currentJob.status = 'failed';
         currentJob.stderr = stderr.trim();
         currentJob.end_time = new Date().toISOString();
       }
     });
+    cancelledJobs.delete(jobId);
     await appendLog('ERROR', `Erro no processo nmap (${jobId.slice(0, 8)}): ${err.message}`);
     processQueue().catch(console.error);
   });
@@ -586,7 +605,11 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
     await updateDb((database) => {
       const currentJob = database.jobs.find((j) => j.id === jobId);
       if (currentJob) {
-        if (currentJob.status === 'cancelled') {
+        if (currentJob.status === 'cancelled' || cancelledJobs.has(jobId)) {
+          currentJob.status = 'cancelled';
+          if (!currentJob.end_time) currentJob.end_time = new Date().toISOString();
+          delete currentJob.webProbePending;
+          delete currentJob.stdout;
           finalStatus = 'cancelled';
           return;
         }
@@ -608,6 +631,10 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
       await appendLog('WARN', `Scan ${jobId.slice(0, 8)} (${target}) falhou (exit=${code ?? signal ?? 'err'}).`);
     }
 
+    cancelledJobs.delete(jobId);
+    // Advance queue immediately once nmap finishes, without blocking behind HTTP web probes
+    processQueue().catch(console.error);
+
     if (shouldProbe) {
       let webResults: WebProbeResult[] = [];
       try {
@@ -623,8 +650,6 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
         }
       });
     }
-
-    processQueue().catch(console.error);
   });
 
   await updateDb((database) => {
@@ -642,12 +667,6 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
 export async function cancelScan(jobId: string): Promise<boolean> {
   cancelledJobs.add(jobId);
 
-  const proc = activeProcesses.get(jobId);
-  if (proc) {
-    activeProcesses.delete(jobId);
-    await killProcessGroupGraceful(proc);
-  }
-
   let wasCancelled = false;
   await updateDb((database) => {
     const job = database.jobs.find((j) => j.id === jobId);
@@ -659,10 +678,29 @@ export async function cancelScan(jobId: string): Promise<boolean> {
     }
   });
 
-  if (wasCancelled) {
-    await appendLog('INFO', `Scan ${jobId.slice(0, 8)} cancelado pelo usuário.`);
+  if (!wasCancelled) {
+    cancelledJobs.delete(jobId);
+    return false;
   }
 
+  const proc = activeProcesses.get(jobId);
+  if (proc) {
+    activeProcesses.delete(jobId);
+    await killProcessGroupGraceful(proc);
+  }
+
+  await appendLog('INFO', `Scan ${jobId.slice(0, 8)} cancelado pelo usuário.`);
   processQueue().catch(console.error);
-  return wasCancelled;
+  return true;
+}
+
+export async function shutdownActiveScans(): Promise<void> {
+  const entries = Array.from(activeProcesses.entries());
+  activeProcesses.clear();
+  await Promise.all(
+    entries.map(async ([jobId, proc]) => {
+      cancelledJobs.add(jobId);
+      await killProcessGroupGraceful(proc);
+    })
+  );
 }

@@ -35,7 +35,12 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
     return [];
   }
 
-  const xmlStartIndex = xml.indexOf('<');
+  const xmlDeclIndex = xml.indexOf('<?xml');
+  const nmapRunIndex = xml.indexOf('<nmaprun');
+  const xmlStartIndex = xmlDeclIndex !== -1
+    ? xmlDeclIndex
+    : (nmapRunIndex !== -1 ? nmapRunIndex : xml.indexOf('<'));
+
   if (xmlStartIndex === -1) {
     throw new NmapXmlParseError('Conteúdo não contém tags XML válidas.');
   }
@@ -59,9 +64,9 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
     return [];
   }
 
-  const rawHosts = Array.isArray(result.nmaprun.host)
+  const rawHosts = (Array.isArray(result.nmaprun.host)
     ? result.nmaprun.host
-    : [result.nmaprun.host];
+    : [result.nmaprun.host]).filter(Boolean);
 
   return rawHosts.map((host: any) => {
     let address = 'desconhecido';
@@ -69,11 +74,11 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
     let vendor = '';
 
     if (host.address) {
-      const addresses = Array.isArray(host.address) ? host.address : [host.address];
+      const addresses = (Array.isArray(host.address) ? host.address : [host.address]).filter(Boolean);
       for (const addr of addresses) {
-        if (addr.addrtype === 'ipv4' || addr.addrtype === 'ipv6') {
+        if (addr?.addrtype === 'ipv4' || addr?.addrtype === 'ipv6') {
           address = addr.addr || address;
-        } else if (addr.addrtype === 'mac') {
+        } else if (addr?.addrtype === 'mac') {
           mac = addr.addr || '';
           vendor = addr.vendor || '';
         }
@@ -85,7 +90,7 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
       const hn = Array.isArray(host.hostnames.hostname)
         ? host.hostnames.hostname[0]
         : host.hostnames.hostname;
-      hostname = hn.name || '';
+      hostname = hn?.name || '';
     }
 
     const status = host.status ? (host.status.state || 'unknown') : 'unknown';
@@ -96,9 +101,9 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
 
     let ports: ParsedPort[] = [];
     if (host.ports && host.ports.port) {
-      const rawPorts = Array.isArray(host.ports.port)
+      const rawPorts = (Array.isArray(host.ports.port)
         ? host.ports.port
-        : [host.ports.port];
+        : [host.ports.port]).filter(Boolean);
 
       ports = rawPorts.map((p: any) => ({
         port: String(p.portid || ''),

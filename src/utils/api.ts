@@ -11,6 +11,37 @@ export interface ApiFetchOptions extends RequestInit {
   timeoutMs?: number;
 }
 
+let memoryApiToken: string | null = null;
+const unauthorizedListeners = new Set<() => void>();
+
+export function setApiToken(token: string | null): void {
+  const clean = token ? token.trim() : '';
+  memoryApiToken = clean || null;
+}
+
+export function getApiToken(): string | null {
+  return memoryApiToken;
+}
+
+export function clearApiToken(): void {
+  memoryApiToken = null;
+}
+
+export function onUnauthorized(listener: () => void): () => void {
+  unauthorizedListeners.add(listener);
+  return () => {
+    unauthorizedListeners.delete(listener);
+  };
+}
+
+function notifyUnauthorized() {
+  unauthorizedListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {}
+  });
+}
+
 export async function apiFetch<T = any>(
   input: RequestInfo | URL,
   options: ApiFetchOptions = {}
@@ -45,15 +76,8 @@ export async function apiFetch<T = any>(
 
   try {
     const mergedHeaders = new Headers(customHeaders);
-    if (!mergedHeaders.has('Authorization') && !mergedHeaders.has('x-api-token')) {
-      try {
-        const storedToken = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('ultra_api_token') : null;
-        if (storedToken) {
-          mergedHeaders.set('Authorization', `Bearer ${storedToken}`);
-        }
-      } catch {
-        // Ignore storage errors
-      }
+    if (!mergedHeaders.has('Authorization') && !mergedHeaders.has('x-api-token') && memoryApiToken) {
+      mergedHeaders.set('Authorization', `Bearer ${memoryApiToken}`);
     }
 
     const res = await fetch(input, {
@@ -63,9 +87,19 @@ export async function apiFetch<T = any>(
     });
 
     const status = res.status;
+    if (status === 401) {
+      notifyUnauthorized();
+    }
     const contentType = (res.headers.get('content-type') || '').toLowerCase();
 
     if (expectText && res.ok) {
+      if (contentType.includes('text/html')) {
+        return {
+          success: false,
+          status,
+          error: 'O servidor retornou HTML inesperado em vez de saída XML/texto.'
+        };
+      }
       if (contentType.includes('application/json')) {
         try {
           const jsonErr = await res.json();
@@ -142,7 +176,7 @@ export async function apiFetch<T = any>(
       };
     }
 
-    if (parsedJson && typeof parsedJson === 'object') {
+    if (parsedJson && typeof parsedJson === 'object' && !Array.isArray(parsedJson)) {
       if (parsedJson.success === false) {
         return {
           success: false,

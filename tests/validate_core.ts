@@ -53,6 +53,10 @@ async function validate() {
     assert(!validateTarget('def-'), "Host terminando com hífen (def-) deve ser rejeitado");
     assert(!validateTarget('.abc'), "Host começando com ponto (.abc) deve ser rejeitado");
     assert(!validateTarget('abc.'), "Host terminando com ponto (abc.) deve ser rejeitado");
+    assert(!validateTarget('0.0.0.0'), "Endereço 0.0.0.0 deve ser rejeitado");
+    assert(!validateTarget('255.255.255.255'), "Broadcast 255.255.255.255 deve ser rejeitado");
+    assert(!validateTarget('192.168.1.0/0'), "CIDR /0 deve ser rejeitado");
+    assert(!validateTarget('010.0.0.1'), "IPv4 com zero à esquerda (octal) deve ser rejeitado");
 
     // 2. Custom Ports Validation Tests
     console.log("\n2. Validando portas customizadas:");
@@ -142,8 +146,13 @@ async function validate() {
     const res16 = await parseNmapXML("<nmaprun scanner=\"nmap\" args=\"nmap -sn 10.0.0.0/24\"></nmaprun>");
     assert(Array.isArray(res16) && res16.length === 0, "16. Nmap com 0 hosts retorna array vazio sem lançar erro");
 
-    // 6. DB Mutex Concurrency Test (20 simultâneos)
-    console.log("\n6. Validando concorrência de banco de dados (20 atualizações simultâneas):");
+    // Scenario 17: Warning com '<' antes de <?xml e host offline sem portas abertas
+    const xmlNoisyPrefix = `Warning: <ignore_me> before xml\n<?xml version="1.0"?><nmaprun><host><status state="down" reason="no-response"/><address addr="10.0.0.99" addrtype="ipv4"/><ports><extraports state="filtered" count="100"/></ports></host></nmaprun>`;
+    const res17 = await parseNmapXML(xmlNoisyPrefix);
+    assert(res17.length === 1 && res17[0].status === 'down' && res17[0].ports.length === 0, "17. Parser ignora avisos com '<' antes de <?xml e lida com host offline / extraports");
+
+    // 6. DB Mutex Concurrency & Corrupt Recovery Test
+    console.log("\n6. Validando concorrência e recuperação de banco de dados:");
     await writeDb({ jobs: [], logs: [] });
     const updates = Array.from({ length: 20 }).map((_, idx) => 
       updateDb((db) => {
@@ -153,6 +162,11 @@ async function validate() {
     await Promise.all(updates);
     const finalDb = await readDb();
     assert(finalDb.logs.length === 20, "20 atualizações simultâneas no banco foram gravadas sem perda de dados ou corrupção");
+
+    fs.writeFileSync(path.join(tempDir, 'db.json'), '{broken-json', 'utf-8');
+    const recoveredDb = await readDb();
+    const corruptBackups = fs.readdirSync(tempDir).filter((f) => f.startsWith('db.corrupt-'));
+    assert(Array.isArray(recoveredDb.jobs) && recoveredDb.jobs.length === 0 && corruptBackups.length >= 1, "Banco corrompido é isolado em backup e recuperado limpo");
 
     // 7. Security Path Traversal Tests (resolveOutputPath)
     console.log("\n7. Validando segurança e path traversal (resolveOutputPath):");
@@ -261,6 +275,29 @@ async function validate() {
 
     assert(timeoutDone && Boolean(isTimeoutFailed), "Job com timeout (10.9.9.9) finalizou como 'failed' com mensagem de Timeout em stderr");
 
+    // 9b. Cancel Scan Test
+    console.log("\n9b. Validando cancelamento de scan ativo (cancelScan):");
+    const { cancelScan } = await import('../src/scanner/scanner.js');
+    const cancelJobId = `cancel-test-${Date.now()}`;
+    await updateDb((db) => {
+      db.jobs.push({
+        id: cancelJobId,
+        target: '10.9.9.9',
+        type: 'fast',
+        speed: 'T4',
+        status: 'queued',
+        queued_at: new Date().toISOString(),
+        start_time: null,
+        end_time: null
+      });
+    });
+    runScan(cancelJobId, '10.9.9.9', 'fast', 'T4').catch(console.error);
+    await new Promise((r) => setTimeout(r, 250));
+    const wasCancelled = await cancelScan(cancelJobId);
+    const dbAfterCancel = await readDb();
+    const cancelledJob = dbAfterCancel.jobs.find((j: any) => j.id === cancelJobId);
+    assert(wasCancelled && cancelledJob?.status === 'cancelled', "Cancelamento encerrou o processo ativo e marcou status como 'cancelled'");
+
     // Reset PATH
     process.env.PATH = originalPath;
 
@@ -280,6 +317,9 @@ async function validate() {
     const httpProbeResult = await probeWeb('127.0.0.1', String(httpPort), 'http');
     assert(httpProbeResult.confirmed === true && httpProbeResult.title === 'Big Page HTTP Title' && httpProbeResult.bodyTruncated === true, "HTTP probeWeb em página de 200 KB retornou confirmed:true, título correto e bodyTruncated:true");
     httpServer.close();
+
+    const invalidProbeResult = await probeWeb('bad target with spaces', '80', 'http');
+    assert(invalidProbeResult.confirmed === false && Boolean(invalidProbeResult.error), "probeWeb com URL inválida retorna confirmed:false sem rejeitar Promise");
 
     // HTTPS Server with self-signed certificate
     let keyPem: string = '';

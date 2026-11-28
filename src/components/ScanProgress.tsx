@@ -7,6 +7,7 @@ interface ScanProgressProps {
   job: ScanJob;
   onCancel: () => void;
   onViewDetails: () => void;
+  cancelling?: boolean;
 }
 
 const statusMessages = [
@@ -18,7 +19,7 @@ const statusMessages = [
   'Processando diagnóstico técnico...'
 ];
 
-export default function ScanProgress({ job, onCancel, onViewDetails }: ScanProgressProps) {
+export default function ScanProgress({ job, onCancel, onViewDetails, cancelling = false }: ScanProgressProps) {
   const [msgIndex, setMsgIndex] = useState(0);
   const [elapsed, setElapsed] = useState(0);
 
@@ -41,17 +42,21 @@ export default function ScanProgress({ job, onCancel, onViewDetails }: ScanProgr
   useEffect(() => {
     const isFinished = isCompleted || isFailed || isCancelled;
     if (isFinished) {
-      if (job?.start_time && job?.end_time) {
-        const start = new Date(job.start_time).getTime();
+      const startRef = job?.start_time || job?.queued_at;
+      if (startRef && job?.end_time) {
+        const start = new Date(startRef).getTime();
         const end = new Date(job.end_time).getTime();
-        setElapsed(Math.max(0, Math.floor((end - start) / 1000)));
+        if (!Number.isNaN(start) && !Number.isNaN(end)) {
+          setElapsed(Math.max(0, Math.floor((end - start) / 1000)));
+        }
       }
       return;
     }
 
-    const startTimestamp = job?.start_time
+    const rawStart = job?.start_time
       ? new Date(job.start_time).getTime()
       : (job?.queued_at ? new Date(job.queued_at).getTime() : Date.now());
+    const startTimestamp = Number.isNaN(rawStart) ? Date.now() : rawStart;
 
     const updateTimer = () => {
       setElapsed(Math.max(0, Math.floor((Date.now() - startTimestamp) / 1000)));
@@ -240,9 +245,10 @@ export default function ScanProgress({ job, onCancel, onViewDetails }: ScanProgr
             {(isRunning || isQueued) && (
               <button
                 onClick={onCancel}
-                className="w-full bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 p-3.5 rounded-2xl font-bold text-xs tracking-widest flex items-center justify-center gap-2 transition-all active:scale-95 uppercase cursor-pointer"
+                disabled={cancelling}
+                className="w-full bg-rose-950/80 hover:bg-rose-900 disabled:opacity-50 text-rose-300 border border-rose-800 p-3.5 rounded-2xl font-bold text-xs tracking-widest flex items-center justify-center gap-2 transition-all active:scale-95 uppercase cursor-pointer"
               >
-                <StopCircle size={16} /> [ CANCELAR SCAN ]
+                <StopCircle size={16} /> {cancelling ? '[ CANCELANDO... ]' : '[ CANCELAR SCAN ]'}
               </button>
             )}
 

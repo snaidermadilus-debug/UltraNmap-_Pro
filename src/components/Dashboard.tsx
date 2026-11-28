@@ -187,12 +187,12 @@ export default function Dashboard({ setActiveTab, onSelectJob }: DashboardProps)
             <button onClick={() => setShowSysModal(false)} className="text-zinc-500 hover:text-white cursor-pointer">✕</button>
           </div>
           <div className="grid grid-cols-2 gap-2">
-            <div>NMAP: <span className={isNmapOnline ? 'text-white' : 'text-rose-400'}>{env.nmapVersion || statusData.nmapVersion || 'N/A'}</span></div>
-            <div>LOCAL IP: <span className="text-emerald-400">{net.ip || 'NÃO DETECTADO'}</span></div>
-            <div>INTERFACE: <span className="text-white">{net.interface || 'N/A'}</span></div>
-            <div>CIDR: <span className="text-cyan-300">{hasDetectedCidr ? net.cidr : 'NÃO DETECTADO'}</span></div>
-            <div>GATEWAY: <span className="text-zinc-400">{net.gateway || 'N/A'}</span></div>
-            <div>RAW SOCKETS: <span className={net.isRoot ? 'text-emerald-400' : 'text-amber-400'}>{net.isRoot ? 'SIM (PRIVILEGIADO)' : 'NÃO (CONNECT SCAN)'}</span></div>
+            <div className="min-w-0 break-words">NMAP: <span className={isNmapOnline ? 'text-white' : 'text-rose-400'}>{env.nmapVersion || statusData.nmapVersion || 'N/A'}</span></div>
+            <div className="min-w-0 break-words">LOCAL IP: <span className="text-emerald-400">{net.ip || 'NÃO DETECTADO'}</span></div>
+            <div className="min-w-0 break-words">INTERFACE: <span className="text-white">{net.interface || 'N/A'}</span></div>
+            <div className="min-w-0 break-words">CIDR: <span className="text-cyan-300">{hasDetectedCidr ? net.cidr : 'NÃO DETECTADO'}</span></div>
+            <div className="min-w-0 break-words">GATEWAY: <span className="text-zinc-400">{net.gateway || 'N/A'}</span></div>
+            <div className="min-w-0 break-words">RAW SOCKETS: <span className={net.isRoot ? 'text-emerald-400' : 'text-amber-400'}>{net.isRoot ? 'SIM (PRIVILEGIADO)' : 'NÃO (CONNECT SCAN)'}</span></div>
           </div>
           <div className="pt-1 border-t border-zinc-800 flex justify-end">
             <button
@@ -279,10 +279,11 @@ export default function Dashboard({ setActiveTab, onSelectJob }: DashboardProps)
               const isRunning = job.status === 'running' || job.status === 'queued';
 
               return (
-                <div
+                <button
+                  type="button"
                   key={job.id}
                   onClick={() => onSelectJob(job.id)}
-                  className="bg-zinc-950 hover:bg-zinc-900 p-2.5 rounded-xl border border-zinc-800 hover:border-emerald-500/40 flex justify-between items-center cursor-pointer transition-colors text-xs"
+                  className="w-full text-left bg-zinc-950 hover:bg-zinc-900 p-2.5 rounded-xl border border-zinc-800 hover:border-emerald-500/40 flex justify-between items-center cursor-pointer transition-colors text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
                     <span className={`w-2 h-2 rounded-full shrink-0 ${isCompleted ? 'bg-emerald-400' : isRunning ? 'bg-blue-400 animate-pulse' : 'bg-rose-500'}`} />
@@ -295,7 +296,7 @@ export default function Dashboard({ setActiveTab, onSelectJob }: DashboardProps)
                     </span>
                     <ChevronRight size={14} className="text-zinc-600" />
                   </div>
-                </div>
+                </button>
               );
             })}
           </div>

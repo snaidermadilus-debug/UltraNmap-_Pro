@@ -1,5 +1,5 @@
-import { useEffect, useState, useCallback } from 'react';
-import { Wifi, Search, RefreshCw, ArrowRight, Zap, Server, Globe, Cpu, X, AlertTriangle } from 'lucide-react';
+import { useEffect, useState, useCallback, useRef } from 'react';
+import { Wifi, Search, RefreshCw, ArrowRight, Zap, Server, Globe, Cpu, X, AlertTriangle, StopCircle } from 'lucide-react';
 import { apiFetch } from '../utils/api';
 import type { LocalNetworkInfo, ScanJob, ScanProfileId } from '../types/scan';
 
@@ -17,6 +17,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
   const [selectedHostModal, setSelectedHostModal] = useState<string | null>(null);
   const [quickScanLoading, setQuickScanLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const pollInFlightRef = useRef(false);
 
   const fetchNetwork = useCallback(async () => {
     setLoading(true);
@@ -44,30 +45,36 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
 
     let isSubscribed = true;
     const poll = async () => {
-      const res = await apiFetch<ScanJob>(`/api/scans/${activeJobId}`);
-      if (!isSubscribed || res.aborted) return;
+      if (pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      try {
+        const res = await apiFetch<ScanJob>(`/api/scans/${activeJobId}`);
+        if (!isSubscribed || res.aborted) return;
 
-      if (res.status === 404) {
-        setScanError('A auditoria de descoberta não foi encontrada (pode ter sido cancelada ou excluída).');
-        setScanning(false);
-        setActiveJobId(null);
-        return;
-      }
-
-      if (res.success && res.data) {
-        const job = res.data;
-        if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
-          setScanResult(job);
+        if (res.status === 404) {
+          setScanError('A auditoria de descoberta não foi encontrada (pode ter sido cancelada ou excluída).');
           setScanning(false);
           setActiveJobId(null);
-          if (job.status === 'failed') {
-            setScanError(job.stderr || 'A varredura da rede falhou.');
-          } else if (job.status === 'cancelled') {
-            setScanError('A varredura da rede foi cancelada.');
-          }
+          return;
         }
-      } else {
-        setScanError(res.error || 'Falha ao acompanhar varredura de rede no servidor.');
+
+        if (res.success && res.data) {
+          const job = res.data;
+          if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
+            setScanResult(job);
+            setScanning(false);
+            setActiveJobId(null);
+            if (job.status === 'failed') {
+              setScanError(job.stderr || 'A varredura da rede falhou.');
+            } else if (job.status === 'cancelled') {
+              setScanError('A varredura da rede foi cancelada.');
+            }
+          }
+        } else {
+          setScanError(res.error || 'Falha ao acompanhar varredura de rede no servidor.');
+        }
+      } finally {
+        pollInFlightRef.current = false;
       }
     };
 
@@ -77,6 +84,18 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
       clearInterval(interval);
     };
   }, [activeJobId]);
+
+  const cancelNetworkScan = async () => {
+    if (!activeJobId) return;
+    const res = await apiFetch(`/api/scans/${activeJobId}/cancel`, { method: 'POST' });
+    if (res.success) {
+      setScanning(false);
+      setActiveJobId(null);
+      setScanError('Varredura de rede cancelada pelo usuário.');
+    } else {
+      setScanError(res.error || 'Não foi possível cancelar a varredura de rede.');
+    }
+  };
 
   const startNetworkScan = async () => {
     if (!netInfo?.cidr || netInfo.cidr === 'não detectado') {
@@ -209,7 +228,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
 
       {/* Discovered Hosts Section */}
       {scanning && (
-        <div className="bg-zinc-950 p-6 rounded-xl border border-emerald-900/40 text-center space-y-2">
+        <div className="bg-zinc-950 p-6 rounded-xl border border-emerald-900/40 text-center space-y-3">
           <div className="inline-block p-3 bg-emerald-950/60 rounded-full border border-emerald-700/40">
             <Search size={22} className="text-emerald-400 animate-pulse" />
           </div>
@@ -217,6 +236,14 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
           <p className="text-[10px] text-zinc-400">
             AGUARDE RESPOSTAS EM <span className="text-cyan-400 font-bold">{netInfo?.cidr}</span>...
           </p>
+          {activeJobId && (
+            <button
+              onClick={cancelNetworkScan}
+              className="mx-auto px-4 py-2 bg-rose-950/80 hover:bg-rose-900 border border-rose-800 text-rose-300 rounded-xl text-[10px] font-bold flex items-center gap-1.5 uppercase cursor-pointer"
+            >
+              <StopCircle size={13} /> CANCELAR VARREDURA
+            </button>
+          )}
         </div>
       )}
 
@@ -240,10 +267,11 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
                 const isSelf = host.address === netInfo?.ip;
 
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={idx}
                     onClick={() => setSelectedHostModal(host.address)}
-                    className="bg-zinc-950 hover:bg-zinc-900 p-3 rounded-xl border border-zinc-800 hover:border-emerald-500/50 cursor-pointer transition-all flex items-center justify-between gap-2"
+                    className="w-full text-left bg-zinc-950 hover:bg-zinc-900 p-3 rounded-xl border border-zinc-800 hover:border-emerald-500/50 cursor-pointer transition-all flex items-center justify-between gap-2"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
@@ -273,7 +301,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
                       <span>AUDITAR</span>
                       <ArrowRight size={14} />
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>

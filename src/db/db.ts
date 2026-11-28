@@ -14,8 +14,7 @@ function getDbPaths() {
   const dataDir = getDataDir();
   return {
     dataDir,
-    dbPath: path.resolve(dataDir, 'db.json'),
-    tmpDbPath: path.resolve(dataDir, 'db.json.tmp')
+    dbPath: path.resolve(dataDir, 'db.json')
   };
 }
 
@@ -35,12 +34,12 @@ export async function ensureDbFile(): Promise<void> {
     }
 
     try {
-      await fs.access(dbPath);
-    } catch {
       const initial = JSON.stringify({ jobs: [], logs: [] }, null, 2);
-      const tmpInit = `${dbPath}.init.${process.pid}`;
-      await fs.writeFile(tmpInit, initial, 'utf-8');
-      await fs.rename(tmpInit, dbPath);
+      await fs.writeFile(dbPath, initial, { encoding: 'utf-8', flag: 'wx' });
+    } catch (e: any) {
+      if (e?.code !== 'EEXIST') {
+        throw e;
+      }
     }
   })().finally(() => {
     initPromise = null;
@@ -112,7 +111,7 @@ function trimJobs(jobs: DbSchema['jobs']): DbSchema['jobs'] {
 
 export async function updateDb(updateFn: (db: DbSchema) => void | Promise<void>): Promise<DbSchema> {
   const next = mutexChain.then(async () => {
-    const { dbPath, tmpDbPath } = getDbPaths();
+    const { dbPath } = getDbPaths();
     const db = await readDb();
     const idsBefore: string[] = Array.isArray(db.jobs) ? db.jobs.map((j) => j?.id).filter(Boolean) : [];
     await updateFn(db);
@@ -132,8 +131,14 @@ export async function updateDb(updateFn: (db: DbSchema) => void | Promise<void>)
     }
 
     const jsonStr = JSON.stringify(db, null, 2);
-    await fs.writeFile(tmpDbPath, jsonStr, 'utf-8');
-    await fs.rename(tmpDbPath, dbPath);
+    const tmpDbPath = `${dbPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}.tmp`;
+    try {
+      await fs.writeFile(tmpDbPath, jsonStr, 'utf-8');
+      await fs.rename(tmpDbPath, dbPath);
+    } catch (writeErr) {
+      await fs.unlink(tmpDbPath).catch(() => {});
+      throw writeErr;
+    }
 
     // Jobs removed by deletion, history clearing or trimming must not leave their XML output behind
     const idsAfter = new Set(db.jobs.map((j) => j?.id));

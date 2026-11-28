@@ -72,7 +72,8 @@ export default function Logs() {
         ) : (
           [...logs].reverse().map((log, idx) => {
             const isObj = typeof log === 'object' && log !== null;
-            const timeStr = isObj && log.time ? new Date(log.time).toLocaleTimeString() : '';
+            const parsedTime = isObj && log.time ? new Date(log.time) : null;
+            const timeStr = parsedTime && !Number.isNaN(parsedTime.getTime()) ? parsedTime.toLocaleTimeString() : '';
             const msg = isObj ? (log.message || JSON.stringify(log)) : String(log);
             const level = isObj && log.level ? log.level : 'INFO';
             const isWarn = level === 'WARN';

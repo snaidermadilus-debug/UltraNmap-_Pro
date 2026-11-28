@@ -1,6 +1,6 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
-import { execSync } from 'child_process';
+import { execSync, execFileSync } from 'child_process';
 import os from 'os';
 import crypto from 'crypto';
 import path from 'path';
@@ -8,7 +8,7 @@ import fs from 'fs/promises';
 import fsSync from 'fs';
 import { fileURLToPath } from 'url';
 import { readDb, updateDb, appendLog } from './src/db/db.js';
-import { runScan, cancelScan, processQueue, validateTarget, validateCustomPorts, buildNmapArgs, isRoot } from './src/scanner/scanner.js';
+import { runScan, cancelScan, processQueue, validateTarget, validateCustomPorts, buildNmapArgs, isRoot, shutdownActiveScans } from './src/scanner/scanner.js';
 import { resolveOutputPath, JOB_ID_REGEX } from './src/scanner/utils.js';
 import { ALLOWED_PROFILES, ALLOWED_SPEEDS } from './src/types/scan.js';
 
@@ -124,7 +124,7 @@ export function getLocalNetworkInfo() {
   try {
     let routeOutput = '';
     try {
-      routeOutput = execSync('ip -j route show default 2>/dev/null || ip route show default 2>/dev/null').toString();
+      routeOutput = execSync('ip -j route show default 2>/dev/null || ip route show default 2>/dev/null', { timeout: 2000 }).toString();
     } catch {}
 
     let defaultIfaceName: string | null = null;
@@ -144,7 +144,7 @@ export function getLocalNetworkInfo() {
 
     let addrOutput = '';
     try {
-      addrOutput = execSync('ip -j addr show 2>/dev/null || ip addr show 2>/dev/null').toString();
+      addrOutput = execSync('ip -j addr show 2>/dev/null || ip addr show 2>/dev/null', { timeout: 2000 }).toString();
     } catch {}
 
     if (addrOutput.trim().startsWith('[')) {
@@ -196,6 +196,26 @@ export function getLocalNetworkInfo() {
     }
   } catch {}
 
+  // Cross-platform fallback via os.networkInterfaces() (Android/Termux non-root, macOS, Windows)
+  if (!ip) {
+    try {
+      const ifaces = os.networkInterfaces();
+      for (const [ifName, entries] of Object.entries(ifaces)) {
+        if (!entries || ifName === 'lo') continue;
+        for (const entry of entries) {
+          if (entry.family === 'IPv4' && !entry.internal && entry.address && !entry.address.startsWith('127.')) {
+            ip = entry.address;
+            interfaceName = ifName;
+            netmask = entry.netmask || '255.255.255.0';
+            cidr = calculateCidr(ip, netmask);
+            break;
+          }
+        }
+        if (ip) break;
+      }
+    } catch {}
+  }
+
   return {
     ip: ip || null,
     interface: interfaceName || null,
@@ -208,7 +228,10 @@ export function getLocalNetworkInfo() {
 
 function getNmapStatus(): { installed: boolean; version: string } {
   try {
-    const versionOutput = execSync('nmap --version 2>/dev/null').toString();
+    const versionOutput = execFileSync('nmap', ['--version'], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      timeout: 2000
+    }).toString();
     return {
       installed: true,
       version: versionOutput.split('\n')[0].trim() || 'Instalado'
@@ -337,8 +360,16 @@ export async function startServer() {
   });
 
   app.post('/api/network/scan', asyncHandler(async (req, res) => {
-    if (req.body && typeof req.body !== 'object') {
+    if (req.body && (typeof req.body !== 'object' || Array.isArray(req.body))) {
       return res.status(400).json({ success: false, error: 'Payload do body inválido.' });
+    }
+
+    if (!getNmapStatus().installed) {
+      await appendLog('WARN', 'Solicitação de varredura de rede bloqueada: binário nmap não instalado.');
+      return res.status(503).json({
+        success: false,
+        error: 'Binário Nmap não está instalado ou acessível no servidor. Instale o Nmap para executar descobertas de rede.'
+      });
     }
 
     const netInfo = getLocalNetworkInfo();
@@ -375,7 +406,7 @@ export async function startServer() {
   }));
 
   app.post('/api/scans/preview', (req, res) => {
-    if (!req.body || typeof req.body !== 'object') {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       return res.status(400).json({ success: false, error: 'Payload do body inválido.' });
     }
 
@@ -391,13 +422,13 @@ export async function startServer() {
 
     const profile = type && typeof type === 'string' && (ALLOWED_PROFILES as readonly string[]).includes(type) ? type : 'fast';
     const timing = speed && typeof speed === 'string' && (ALLOWED_SPEEDS as readonly string[]).includes(speed) ? speed : (profile === 'stealth' ? 'T2' : 'T4');
-    if (customPorts !== undefined && (typeof customPorts !== 'string' || !validateCustomPorts(customPorts))) {
+    if (customPorts !== undefined && customPorts !== null && (typeof customPorts !== 'string' || !validateCustomPorts(customPorts))) {
       return res.status(400).json({
         success: false,
         error: 'Formato de portas customizadas inválido (use portas entre 1 e 65535, ex: 80,443 ou 1-1000).'
       });
     }
-    const validPorts = customPorts && customPorts.trim() ? customPorts.trim() : undefined;
+    const validPorts = typeof customPorts === 'string' && customPorts.trim() ? customPorts.trim() : undefined;
 
     const args = buildNmapArgs(profile, t, timing, validPorts);
     const command = `nmap ${args.join(' ')}`;
@@ -405,8 +436,16 @@ export async function startServer() {
   });
 
   app.post('/api/scans', asyncHandler(async (req, res) => {
-    if (!req.body || typeof req.body !== 'object') {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
       return res.status(400).json({ success: false, error: 'Payload do body inválido.' });
+    }
+
+    if (!getNmapStatus().installed) {
+      await appendLog('WARN', 'Solicitação de auditoria bloqueada: binário nmap não instalado.');
+      return res.status(503).json({
+        success: false,
+        error: 'Binário Nmap não está instalado ou acessível no servidor. Instale o Nmap para executar auditorias.'
+      });
     }
 
     const { target, type, speed, customPorts } = req.body;
@@ -635,9 +674,33 @@ export async function startServer() {
     }
   }
 
-  app.listen(PORT, HOST, () => {
+  const server = app.listen(PORT, HOST, () => {
     console.log(`Server running at http://${HOST}:${PORT}`);
   });
+
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[ERRO DE INICIALIZAÇÃO] Porta ${PORT} já está em uso em ${HOST}.`);
+    } else if (err.code === 'EACCES') {
+      console.error(`[ERRO DE INICIALIZAÇÃO] Sem permissão para escutar na porta ${PORT}. Use uma porta >= 1024.`);
+    } else {
+      console.error('[ERRO NO SERVIDOR HTTP]', err);
+    }
+    process.exit(1);
+  });
+
+  let shuttingDown = false;
+  const gracefulShutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[SHUTDOWN] Recebido sinal ${signal}, encerrando processos ativos...`);
+    await shutdownActiveScans().catch(console.error);
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 2000).unref();
+  };
+
+  process.once('SIGINT', () => { gracefulShutdown('SIGINT'); });
+  process.once('SIGTERM', () => { gracefulShutdown('SIGTERM'); });
 }
 
 const currentFile = fileURLToPath(import.meta.url);

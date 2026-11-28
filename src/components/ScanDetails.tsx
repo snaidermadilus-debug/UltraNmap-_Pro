@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { Shield, ExternalLink, Terminal, CheckCircle2, XCircle, AlertCircle, Server, Globe, ChevronLeft, ChevronRight, Cpu, RefreshCw } from 'lucide-react';
 import ScanProgress from './ScanProgress';
 import { isVulnerableOutput } from '../scanner/utils';
@@ -10,11 +10,17 @@ interface ScanDetailsProps {
   onBack?: () => void;
 }
 
+function isSafeHttpUrl(url?: string | null): boolean {
+  if (!url || typeof url !== 'string') return false;
+  return url.startsWith('http://') || url.startsWith('https://');
+}
+
 export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
   const [job, setJob] = useState<ScanJob | null>(null);
   const [showTech, setShowTech] = useState(false);
   const [viewMode, setViewMode] = useState<'progress' | 'technical'>('progress');
   const [loading, setLoading] = useState(true);
+  const [cancelling, setCancelling] = useState(false);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedHostIndex, setSelectedHostIndex] = useState<number>(0);
@@ -22,26 +28,33 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
   const [rawOutput, setRawOutput] = useState<string | null>(null);
   const [rawError, setRawError] = useState<string | null>(null);
   const [loadingRaw, setLoadingRaw] = useState(false);
+  const inFlightRef = useRef(false);
+  const hostInitializedRef = useRef(false);
 
   const fetchJob = useCallback(async () => {
-    if (!id) return;
-    const res = await apiFetch<ScanJob>(`/api/scans/${id}`);
-    if (res.aborted) return;
+    if (!id || inFlightRef.current) return;
+    inFlightRef.current = true;
+    try {
+      const res = await apiFetch<ScanJob>(`/api/scans/${id}`);
+      if (res.aborted) return;
 
-    if (res.status === 404) {
-      setFetchError('Auditoria não encontrada no servidor (pode ter sido excluída).');
-      setJob(null);
+      if (res.status === 404) {
+        setFetchError('Auditoria não encontrada no servidor (pode ter sido excluída).');
+        setJob(null);
+        setLoading(false);
+        return;
+      }
+
+      if (res.success && res.data) {
+        setJob(res.data);
+        setFetchError(null);
+      } else {
+        setFetchError(res.error || 'Não foi possível carregar os dados da auditoria.');
+      }
       setLoading(false);
-      return;
+    } finally {
+      inFlightRef.current = false;
     }
-
-    if (res.success && res.data) {
-      setJob(res.data);
-      setFetchError(null);
-    } else {
-      setFetchError(res.error || 'Não foi possível carregar os dados da auditoria.');
-    }
-    setLoading(false);
   }, [id]);
 
   // Initial fetch & smart polling: stop once job finishes and webProbePending clears
@@ -59,9 +72,10 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
     return () => clearInterval(interval);
   }, [fetchJob, isActivePolling]);
 
-  // Set default selected host to first host with open ports
+  // Set default selected host once when parsedData first arrives
   useEffect(() => {
-    if (job?.parsedData && Array.isArray(job.parsedData) && job.parsedData.length > 0) {
+    if (!hostInitializedRef.current && job?.parsedData && Array.isArray(job.parsedData) && job.parsedData.length > 0) {
+      hostInitializedRef.current = true;
       const firstWithOpen = job.parsedData.findIndex((h) =>
         h && Array.isArray(h.ports) && h.ports.some((p) => p && p.state === 'open')
       );
@@ -72,7 +86,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
   const handleToggleRaw = async () => {
     if (!showTech) {
       setShowTech(true);
-      if (!rawOutput) {
+      if (!rawOutput && !loadingRaw) {
         setLoadingRaw(true);
         setRawError(null);
         const res = await apiFetch<string>(`/api/scans/${id}/raw`, { expectText: true });
@@ -92,12 +106,19 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
   };
 
   const handleCancel = async () => {
+    if (cancelling) return;
+    setCancelling(true);
     setActionError(null);
-    const res = await apiFetch(`/api/scans/${id}/cancel`, { method: 'POST' });
-    if (res.success) {
-      fetchJob();
-    } else {
-      setActionError(res.error || 'Não foi possível cancelar a auditoria.');
+    try {
+      const res = await apiFetch(`/api/scans/${id}/cancel`, { method: 'POST' });
+      if (res.success) {
+        inFlightRef.current = false;
+        await fetchJob();
+      } else {
+        setActionError(res.error || 'Não foi possível cancelar a auditoria.');
+      }
+    } finally {
+      setCancelling(false);
     }
   };
 
@@ -193,6 +214,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
           job={job}
           onCancel={handleCancel}
           onViewDetails={() => setViewMode('technical')}
+          cancelling={cancelling}
         />
       </div>
     );
@@ -512,14 +534,16 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                   <p>Content-Type: <span className="text-zinc-200">{web.contentType || 'N/A'}</span></p>
                 </div>
 
-                <a
-                  href={web.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs p-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors shadow-lg shadow-purple-950/40"
-                >
-                  <ExternalLink size={14} /> [ ABRIR NO NAVEGADOR ]
-                </a>
+                {isSafeHttpUrl(web.url) && (
+                  <a
+                    href={web.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs p-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors shadow-lg shadow-purple-950/40"
+                  >
+                    <ExternalLink size={14} /> [ ABRIR NO NAVEGADOR ]
+                  </a>
+                )}
               </div>
             ))}
           </div>
@@ -543,7 +567,9 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
               const isExpanded = expandedPortIndex === idx;
               const svcName = (p?.service || '').toLowerCase();
               const isWebSvc = isOpen && (svcName.includes('http') || svcName.includes('ssl') || svcName.includes('web'));
-              const webUrl = isWebSvc ? `${svcName.includes('https') || svcName.includes('ssl') ? 'https' : 'http'}://${activeHost?.address || target}:${p.port}` : null;
+              const hostAddr = activeHost?.address || target;
+              const formattedHost = hostAddr.includes(':') && !hostAddr.startsWith('[') ? `[${hostAddr}]` : hostAddr;
+              const webUrl = isWebSvc ? `${svcName.includes('https') || svcName.includes('ssl') ? 'https' : 'http'}://${formattedHost}:${p.port}` : null;
               const protoStr = (p?.protocol || 'TCP').toUpperCase();
               const stateStr = (p?.state || 'closed').toUpperCase();
 
