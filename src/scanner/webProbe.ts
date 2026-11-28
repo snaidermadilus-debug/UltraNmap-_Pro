@@ -1,22 +1,13 @@
 import http from 'http';
 import https from 'https';
 import tls from 'tls';
+import type { WebProbeResult } from '../types/scan.js';
+
+export type { WebProbeResult };
 
 const httpsAgent = new https.Agent({
   rejectUnauthorized: false
 });
-
-export interface WebProbeResult {
-  url: string;
-  confirmed: boolean;
-  status?: number;
-  title?: string;
-  server?: string;
-  contentType?: string;
-  error?: string;
-  bodyTruncated?: boolean;
-  tlsValid?: boolean;
-}
 
 export function probeWeb(target: string, port: string, protocol: string): Promise<WebProbeResult> {
   const host = target.includes(':') && !target.startsWith('[') ? `[${target}]` : target;
@@ -31,7 +22,7 @@ export function probeWeb(target: string, port: string, protocol: string): Promis
       if (resolved) return;
       resolved = true;
       clearTimeout(timer);
-      try { req.destroy(); } catch (e) {}
+      try { req.destroy(); } catch {}
       resolve(result);
     };
 

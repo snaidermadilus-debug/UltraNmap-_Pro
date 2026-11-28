@@ -25,7 +25,7 @@ async function validate() {
   try {
     // Dynamic imports after ULTRA_DATA_DIR is set
     const { readDb, updateDb, writeDb } = await import('../src/db/db.js');
-    const { runScan, buildNmapArgs, validateTarget, validateCustomPorts } = await import('../src/scanner/scanner.js');
+    const { runScan, buildNmapArgs, validateTarget, validateCustomPorts, processQueue } = await import('../src/scanner/scanner.js');
     const { parseNmapXML } = await import('../src/scanner/parser.js');
     const { probeWeb } = await import('../src/scanner/webProbe.js');
     const { getLocalNetworkInfo } = await import('../server.js');
@@ -216,6 +216,9 @@ async function validate() {
     const noneRunning = raceJobs.every((j: any) => j.status !== 'running' && j.status !== 'queued');
 
     assert(raceDone && allFailed && noneRunning, "Todos os 6 scans 'os' terminaram como 'failed' sem travar a fila em 'running'");
+
+    // Ensure queue is fully idle before starting timeout test
+    await processQueue();
 
     // 9. Timeout Test (SCAN_TIMEOUT_MIN=0.03)
     console.log("\n9. Validando teste de timeout (SCAN_TIMEOUT_MIN=0.03 no alvo 10.9.9.9):");

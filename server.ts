@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import express from 'express';
+import express, { Request, Response, NextFunction } from 'express';
 import { execSync } from 'child_process';
 import os from 'os';
 import crypto from 'crypto';
@@ -7,9 +7,10 @@ import path from 'path';
 import fs from 'fs/promises';
 import fsSync from 'fs';
 import { fileURLToPath } from 'url';
-import { readDb, updateDb } from './src/db/db.js';
+import { readDb, updateDb, appendLog } from './src/db/db.js';
 import { runScan, cancelScan, processQueue, validateTarget, validateCustomPorts, buildNmapArgs, isRoot } from './src/scanner/scanner.js';
 import { resolveOutputPath, JOB_ID_REGEX } from './src/scanner/utils.js';
+import { ALLOWED_PROFILES, ALLOWED_SPEEDS } from './src/types/scan.js';
 
 // The mock nmap returns fabricated hosts, so it must never be enabled implicitly.
 // It is only appended to the end of PATH (a real nmap always wins) when explicitly requested in development.
@@ -21,11 +22,27 @@ if (process.env.NODE_ENV !== 'production' && process.env.ULTRA_USE_MOCK_NMAP ===
   }
 }
 
+function asyncHandler(fn: (req: Request, res: Response, next: NextFunction) => Promise<any>) {
+  return (req: Request, res: Response, next: NextFunction) => {
+    Promise.resolve(fn(req, res, next)).catch(next);
+  };
+}
+
+function getCliArg(flag: string): string | undefined {
+  const idx = process.argv.indexOf(flag);
+  if (idx !== -1 && idx + 1 < process.argv.length) {
+    return process.argv[idx + 1];
+  }
+  const prefix = `${flag}=`;
+  const eqArg = process.argv.find((a) => a.startsWith(prefix));
+  return eqArg ? eqArg.slice(prefix.length) : undefined;
+}
+
 function isNmapProcess(pid: number): boolean {
   try {
     const cmdline = fsSync.readFileSync(`/proc/${pid}/cmdline`, 'utf-8');
     return /(^|\/)nmap\0/.test(cmdline) || cmdline.includes('fixtures/bin/nmap');
-  } catch (e) {
+  } catch {
     return false;
   }
 }
@@ -35,24 +52,18 @@ function killOrphanScan(pid: unknown) {
   if (!isNmapProcess(pid)) return;
   try {
     process.kill(-pid, 'SIGKILL');
-  } catch (e) {
+  } catch {
     try {
       process.kill(pid, 'SIGKILL');
-    } catch (e2) {}
+    } catch {}
   }
 }
-
-const ALLOWED_PROFILES = [
-  'discovery', 'fast', 'common', 'top1000', 'all', 'services', 
-  'web', 'os', 'udp', 'aggressive', 'vuln', 'scripts', 
-  'db', 'iot', 'smb', 'ssl', 'firewall', 'stealth'
-];
 
 function netmaskToPrefix(netmask: string): number {
   if (!netmask || typeof netmask !== 'string') return 24;
   const parts = netmask.split('.').map(Number);
-  if (parts.length !== 4 || parts.some(p => isNaN(p) || p < 0 || p > 255)) return 24;
-  
+  if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) return 24;
+
   let count = 0;
   for (const n of parts) {
     const bin = (n >>> 0).toString(2);
@@ -77,7 +88,7 @@ function prefixToNetmask(prefix: number): string {
 function calculateCidr(ip: string | null, prefixOrNetmask: string | number): string | null {
   if (!ip || typeof ip !== 'string') return null;
   const parts = ip.split('.').map(Number);
-  if (parts.length !== 4 || parts.some(p => isNaN(p) || p < 0 || p > 255)) return null;
+  if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) return null;
   if (ip.startsWith('127.')) return null;
 
   let prefix = 24;
@@ -114,7 +125,7 @@ export function getLocalNetworkInfo() {
     let routeOutput = '';
     try {
       routeOutput = execSync('ip -j route show default 2>/dev/null || ip route show default 2>/dev/null').toString();
-    } catch (e) {}
+    } catch {}
 
     let defaultIfaceName: string | null = null;
     if (routeOutput.trim().startsWith('[')) {
@@ -134,11 +145,11 @@ export function getLocalNetworkInfo() {
     let addrOutput = '';
     try {
       addrOutput = execSync('ip -j addr show 2>/dev/null || ip addr show 2>/dev/null').toString();
-    } catch (e) {}
+    } catch {}
 
     if (addrOutput.trim().startsWith('[')) {
       const addrJson = JSON.parse(addrOutput);
-      const targetIface = defaultIfaceName 
+      const targetIface = defaultIfaceName
         ? addrJson.find((i: any) => i.ifname === defaultIfaceName)
         : null;
 
@@ -183,7 +194,7 @@ export function getLocalNetworkInfo() {
         }
       }
     }
-  } catch (e) {}
+  } catch {}
 
   return {
     ip: ip || null,
@@ -195,30 +206,76 @@ export function getLocalNetworkInfo() {
   };
 }
 
+function getNmapStatus(): { installed: boolean; version: string } {
+  try {
+    const versionOutput = execSync('nmap --version 2>/dev/null').toString();
+    return {
+      installed: true,
+      version: versionOutput.split('\n')[0].trim() || 'Instalado'
+    };
+  } catch {
+    return {
+      installed: false,
+      version: 'Não instalado'
+    };
+  }
+}
+
 export async function startServer() {
-  // Startup: kill only the nmap processes this app started, then mark running and queued jobs as failed
+  const PORT_RAW = getCliArg('--port') || process.env.PORT || '3000';
+  const PORT = Number(PORT_RAW);
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+    console.error(`[ERRO DE CONFIGURAÇÃO] Porta inválida: '${PORT_RAW}'. Informe um número entre 1 e 65535.`);
+    process.exit(1);
+  }
+
+  // Default HOST to loopback 127.0.0.1 so server is never accidentally exposed on external interfaces
+  const HOST = (getCliArg('--host') || process.env.HOST || '127.0.0.1').trim();
+  const apiToken = (process.env.ULTRA_API_TOKEN || '').trim();
+  const allowInsecureBind = process.env.ALLOW_INSECURE_BIND === '1';
+
+  const isLocalHost = HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1';
+  if (!isLocalHost && !apiToken && !allowInsecureBind) {
+    console.error(`[ERRO DE SEGURANÇA] Tentativa de escuta na interface externa '${HOST}' sem ULTRA_API_TOKEN configurado.`);
+    console.error(`Para proteger o servidor, configure ULTRA_API_TOKEN ou use HOST=127.0.0.1. Para autorizar explicitamente em laboratório privado sem token, defina ALLOW_INSECURE_BIND=1.`);
+    process.exit(1);
+  }
+
+  let orphanCount = 0;
   await updateDb((db) => {
     if (Array.isArray(db.jobs)) {
-      db.jobs.forEach((job: any) => {
+      db.jobs.forEach((job) => {
         if (job.status === 'running' || job.status === 'queued') {
           if (job.status === 'running') killOrphanScan(job.pid);
           job.status = 'failed';
           job.stderr = 'Servidor foi reiniciado durante a execução do scan.';
           job.end_time = new Date().toISOString();
+          orphanCount++;
         }
       });
     }
   });
 
-  // Startup: process any remaining queue
+  if (orphanCount > 0) {
+    await appendLog('WARN', `${orphanCount} auditoria(s) interrompida(s) por reinicialização do servidor foram finalizadas como failed.`);
+  }
+  await appendLog('INFO', `Servidor Ultra Nmap Pro iniciado em http://${HOST}:${PORT} (${apiToken ? 'API protegida por token' : 'modo local/sem token'}).`);
+
   processQueue().catch(console.error);
 
   const app = express();
   app.use(express.json({ limit: '1mb' }));
 
+  // JSON Body Parse Error Handler
+  app.use((err: any, _req: Request, res: Response, next: NextFunction) => {
+    if (err instanceof SyntaxError && 'body' in err) {
+      return res.status(400).json({ success: false, error: 'Payload JSON malformado na requisição.' });
+    }
+    next(err);
+  });
+
   // Optional API Token Verification Middleware
   app.use('/api', (req, res, next) => {
-    const apiToken = process.env.ULTRA_API_TOKEN;
     if (apiToken) {
       const authHeader = req.headers['authorization'];
       const tokenHeader = req.headers['x-api-token'];
@@ -238,45 +295,31 @@ export async function startServer() {
     next();
   });
 
-  app.get('/api/status', (req, res) => {
-    let nmapStatus = 'offline';
-    let nmapVersion = 'Não instalado';
-
-    try {
-      const versionOutput = execSync('nmap --version 2>/dev/null').toString();
-      nmapStatus = 'online';
-      nmapVersion = versionOutput.split('\n')[0].trim();
-    } catch (e) {}
-
+  app.get('/api/status', (_req, res) => {
+    const nmap = getNmapStatus();
     res.json({
       success: true,
       data: {
         server: 'online',
-        nmap: nmapStatus,
-        nmapVersion,
+        nmap: nmap.installed ? 'online' : 'offline',
+        nmapVersion: nmap.version,
         isRoot
       }
     });
   });
 
-  app.get('/api/system/environment', (req, res) => {
-    let nmapVersion = 'Não instalado';
-    let nmapInstalled = false;
-    try {
-      nmapVersion = execSync('nmap --version 2>/dev/null').toString().split('\n')[0].trim();
-      nmapInstalled = true;
-    } catch (e) {}
-
+  app.get('/api/system/environment', (_req, res) => {
+    const nmap = getNmapStatus();
     const netInfo = getLocalNetworkInfo();
-    
+
     res.json({
       success: true,
       data: {
         platform: process.platform,
         hostname: os.hostname(),
         nodeVersion: process.version,
-        nmapInstalled,
-        nmapVersion,
+        nmapInstalled: nmap.installed,
+        nmapVersion: nmap.version,
         localNetwork: netInfo,
         executionMode: 'local',
         isRoot
@@ -284,16 +327,16 @@ export async function startServer() {
     });
   });
 
-  app.get('/api/network', (req, res) => {
+  app.get('/api/network', (_req, res) => {
     try {
       const netInfo = getLocalNetworkInfo();
       res.json({ success: true, data: netInfo });
     } catch (e: any) {
-      res.status(500).json({ success: false, error: e.message || 'Falha ao detectar rede local' });
+      res.status(500).json({ success: false, error: e?.message || 'Falha ao detectar rede local.' });
     }
   });
 
-  app.post('/api/network/scan', async (req, res) => {
+  app.post('/api/network/scan', asyncHandler(async (req, res) => {
     if (req.body && typeof req.body !== 'object') {
       return res.status(400).json({ success: false, error: 'Payload do body inválido.' });
     }
@@ -316,7 +359,7 @@ export async function startServer() {
     await updateDb((db) => {
       db.jobs.push({
         id,
-        target: targetCidr,
+        target: targetCidr!,
         type: 'discovery',
         status: 'queued',
         queued_at: new Date().toISOString(),
@@ -324,11 +367,12 @@ export async function startServer() {
         end_time: null
       });
     });
-    
+
+    await appendLog('INFO', `Varredura de rede agendada (${id.slice(0, 8)}): ${targetCidr}`);
     runScan(id, targetCidr, 'discovery').catch(console.error);
-    
+
     res.json({ success: true, data: { id, target: targetCidr } });
-  });
+  }));
 
   app.post('/api/scans/preview', (req, res) => {
     if (!req.body || typeof req.body !== 'object') {
@@ -345,8 +389,8 @@ export async function startServer() {
       return res.status(400).json({ success: false, error: 'Endereço de alvo inválido.' });
     }
 
-    const profile = type && typeof type === 'string' && ALLOWED_PROFILES.includes(type) ? type : 'fast';
-    const timing = speed && typeof speed === 'string' && ['T2', 'T3', 'T4', 'T5'].includes(speed) ? speed : (profile === 'stealth' ? 'T2' : 'T4');
+    const profile = type && typeof type === 'string' && (ALLOWED_PROFILES as readonly string[]).includes(type) ? type : 'fast';
+    const timing = speed && typeof speed === 'string' && (ALLOWED_SPEEDS as readonly string[]).includes(speed) ? speed : (profile === 'stealth' ? 'T2' : 'T4');
     if (customPorts !== undefined && (typeof customPorts !== 'string' || !validateCustomPorts(customPorts))) {
       return res.status(400).json({
         success: false,
@@ -360,37 +404,37 @@ export async function startServer() {
     res.json({ success: true, data: { command } });
   });
 
-  app.post('/api/scans', async (req, res) => {
+  app.post('/api/scans', asyncHandler(async (req, res) => {
     if (!req.body || typeof req.body !== 'object') {
       return res.status(400).json({ success: false, error: 'Payload do body inválido.' });
     }
 
     const { target, type, speed, customPorts } = req.body;
-    
+
     if (!target || typeof target !== 'string' || !type || typeof type !== 'string') {
       return res.status(400).json({ success: false, error: 'Alvo e perfil de scan são obrigatórios.' });
     }
 
     const cleanTarget = target.trim();
     if (!validateTarget(cleanTarget)) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'Endereço de alvo inválido. Use um IPv4, CIDR ou Hostname válido sem opções do Nmap.' 
+      return res.status(400).json({
+        success: false,
+        error: 'Endereço de alvo inválido. Use um IPv4, CIDR ou Hostname válido sem opções do Nmap.'
       });
     }
 
-    if (!ALLOWED_PROFILES.includes(type)) {
+    if (!(ALLOWED_PROFILES as readonly string[]).includes(type)) {
       return res.status(400).json({ success: false, error: 'Perfil de scan inválido.' });
     }
 
-    if (speed && (typeof speed !== 'string' || !['T2', 'T3', 'T4', 'T5'].includes(speed))) {
+    if (speed && (typeof speed !== 'string' || !(ALLOWED_SPEEDS as readonly string[]).includes(speed))) {
       return res.status(400).json({ success: false, error: 'Velocidade de timing inválida (T2 a T5).' });
     }
 
     if (customPorts && (typeof customPorts !== 'string' || !validateCustomPorts(customPorts))) {
-      return res.status(400).json({ 
-        success: false, 
-        error: 'Formato de portas customizadas inválido (use portas entre 1 e 65535, ex: 80,443 ou 1-1000).' 
+      return res.status(400).json({
+        success: false,
+        error: 'Formato de portas customizadas inválido (use portas entre 1 e 65535, ex: 80,443 ou 1-1000).'
       });
     }
 
@@ -411,20 +455,21 @@ export async function startServer() {
         end_time: null
       });
     });
-    
-    runScan(id, cleanTarget, type, finalSpeed, finalCustomPorts).catch(console.error);
-    
-    res.json({ success: true, data: { id } });
-  });
 
-  app.get('/api/scans/:id/raw', async (req, res) => {
+    await appendLog('INFO', `Scan agendado (${id.slice(0, 8)}): alvo=${cleanTarget}, perfil=${type}, timing=${finalSpeed}.`);
+    runScan(id, cleanTarget, type, finalSpeed, finalCustomPorts || undefined).catch(console.error);
+
+    res.json({ success: true, data: { id } });
+  }));
+
+  app.get('/api/scans/:id/raw', asyncHandler(async (req, res) => {
     const rawId = req.params.id;
     if (!rawId || !JOB_ID_REGEX.test(rawId)) {
       return res.status(400).json({ success: false, error: 'ID de scan inválido.' });
     }
 
     const db = await readDb();
-    const job = db.jobs.find((j: any) => j.id === rawId);
+    const job = db.jobs.find((j) => j.id === rawId);
     if (!job) {
       return res.status(404).json({ success: false, error: 'Job não encontrado.' });
     }
@@ -438,75 +483,79 @@ export async function startServer() {
       const rawContent = await fs.readFile(safePath, 'utf-8');
       res.setHeader('Content-Type', 'text/plain; charset=utf-8');
       return res.send(rawContent);
-    } catch (e) {
+    } catch {
       return res.status(404).json({ success: false, error: 'Arquivo de saída XML não encontrado.' });
     }
-  });
+  }));
 
-  app.get('/api/scans/:id', async (req, res) => {
+  app.get('/api/scans/:id', asyncHandler(async (req, res) => {
     const rawId = req.params.id;
     if (!rawId || !JOB_ID_REGEX.test(rawId)) {
       return res.status(400).json({ success: false, error: 'ID de scan inválido.' });
     }
 
     const db = await readDb();
-    const job = db.jobs.find((j: any) => j.id === rawId);
+    const job = db.jobs.find((j) => j.id === rawId);
     if (!job) return res.status(404).json({ success: false, error: 'Job não encontrado.' });
 
-    res.json({ 
-      success: true, 
-      data: { 
-        ...job, 
-        parsedData: job.parsedData || [], 
-        webResults: job.webResults || [] 
-      } 
+    res.json({
+      success: true,
+      data: {
+        ...job,
+        parsedData: job.parsedData || [],
+        webResults: job.webResults || []
+      }
     });
-  });
+  }));
 
-  app.delete('/api/scans/:id', async (req, res) => {
+  app.delete('/api/scans/:id', asyncHandler(async (req, res) => {
     const rawId = req.params.id;
     if (!rawId || !JOB_ID_REGEX.test(rawId)) {
       return res.status(400).json({ success: false, error: 'ID de scan inválido.' });
     }
 
-    const db = await readDb();
-    const jobIndex = db.jobs.findIndex((j: any) => j.id === rawId);
-    
-    if (jobIndex === -1) {
-      return res.status(404).json({ success: false, error: 'Job não encontrado.' });
-    }
-
-    const job = db.jobs[jobIndex];
-    if (job.status === 'running' || job.status === 'queued') {
-      return res.status(400).json({ success: false, error: 'Não é possível excluir auditorias ativas ou na fila.' });
-    }
-
+    let deleteError: { status: number; message: string } | null = null;
     await updateDb((database) => {
-      database.jobs = database.jobs.filter((j: any) => j.id !== rawId);
+      const job = database.jobs.find((j) => j.id === rawId);
+      if (!job) {
+        deleteError = { status: 404, message: 'Job não encontrado.' };
+        return;
+      }
+      if (job.status === 'running' || job.status === 'queued') {
+        deleteError = { status: 400, message: 'Não é possível excluir auditorias ativas ou na fila.' };
+        return;
+      }
+      database.jobs = database.jobs.filter((j) => j.id !== rawId);
     });
 
-    res.json({ success: true });
-  });
+    if (deleteError) {
+      const err = deleteError as { status: number; message: string };
+      return res.status(err.status).json({ success: false, error: err.message });
+    }
 
-  app.delete('/api/history', async (req, res) => {
+    res.json({ success: true });
+  }));
+
+  app.delete('/api/history', asyncHandler(async (_req, res) => {
     let removedCount = 0;
     await updateDb((database) => {
-      const activeJobs = database.jobs.filter((j: any) => j.status === 'running' || j.status === 'queued');
+      const activeJobs = database.jobs.filter((j) => j.status === 'running' || j.status === 'queued');
       removedCount = database.jobs.length - activeJobs.length;
       database.jobs = activeJobs;
     });
 
+    await appendLog('INFO', `Histórico limpo (${removedCount} registro(s) removido(s)).`);
     res.json({ success: true, removedCount });
-  });
+  }));
 
-  app.post('/api/scans/:id/cancel', async (req, res) => {
+  app.post('/api/scans/:id/cancel', asyncHandler(async (req, res) => {
     const rawId = req.params.id;
     if (!rawId || !JOB_ID_REGEX.test(rawId)) {
       return res.status(400).json({ success: false, error: 'ID de scan inválido.' });
     }
 
     const db = await readDb();
-    const job = db.jobs.find((j: any) => j.id === rawId);
+    const job = db.jobs.find((j) => j.id === rawId);
     if (!job) {
       return res.status(404).json({ success: false, error: 'Job não encontrado.' });
     }
@@ -514,30 +563,51 @@ export async function startServer() {
       return res.status(400).json({ success: false, error: 'Somente auditorias ativas ou na fila podem ser canceladas.' });
     }
 
-    await cancelScan(rawId);
+    const cancelled = await cancelScan(rawId);
+    if (!cancelled) {
+      return res.status(400).json({ success: false, error: 'A auditoria já foi finalizada antes do cancelamento.' });
+    }
     res.json({ success: true });
-  });
+  }));
 
-  app.get('/api/history', async (req, res) => {
+  app.get('/api/history', asyncHandler(async (_req, res) => {
     const db = await readDb();
-    const sorted = db.jobs.sort((a: any, b: any) => {
+    const sorted = [...db.jobs].sort((a, b) => {
       const timeA = new Date(a.queued_at || a.start_time || 0).getTime();
       const timeB = new Date(b.queued_at || b.start_time || 0).getTime();
       return timeB - timeA;
     });
     res.json({ success: true, data: sorted });
-  });
+  }));
 
-  app.get('/api/logs', async (req, res) => {
+  app.get('/api/logs', asyncHandler(async (_req, res) => {
     const db = await readDb();
     res.json({ success: true, data: db.logs || [] });
+  }));
+
+  // Catch-all 404 for undefined /api routes
+  app.all('/api/*', (req, res) => {
+    res.status(404).json({
+      success: false,
+      error: `Endpoint da API não encontrado: ${req.method} ${req.path}`
+    });
+  });
+
+  // Global error handler for /api
+  app.use('/api', (err: any, _req: Request, res: Response, next: NextFunction) => {
+    console.error('[API Error]', err);
+    if (res.headersSent) return next(err);
+    res.status(err.status || 500).json({
+      success: false,
+      error: err.message || 'Erro interno no servidor de auditoria.'
+    });
   });
 
   if (process.env.NODE_ENV === 'production') {
     const distIndex = path.resolve('dist/index.html');
     try {
       await fs.access(distIndex);
-    } catch (e) {
+    } catch {
       console.error('Rode npm run build antes de npm start');
       process.exit(1);
     }
@@ -565,17 +635,7 @@ export async function startServer() {
     }
   }
 
-  const PORT = process.env.PORT || 3000;
-  const HOST = process.env.HOST || '127.0.0.1';
-
-  const isLocalHost = HOST === '127.0.0.1' || HOST === 'localhost' || HOST === '::1';
-  if (!isLocalHost && !process.env.ULTRA_API_TOKEN && process.env.ALLOW_INSECURE_BIND !== '1') {
-    console.error(`[ERRO DE SEGURANÇA] Tentativa de escuta na interface externa '${HOST}' sem ULTRA_API_TOKEN configurado.`);
-    console.error(`Para autorizar a escuta em interfaces de rede externas sem autenticação, defina a variável de ambiente ALLOW_INSECURE_BIND=1 ou configure ULTRA_API_TOKEN.`);
-    process.exit(1);
-  }
-
-  app.listen(Number(PORT), HOST, () => {
+  app.listen(PORT, HOST, () => {
     console.log(`Server running at http://${HOST}:${PORT}`);
   });
 }

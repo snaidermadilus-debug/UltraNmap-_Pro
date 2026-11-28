@@ -1,66 +1,85 @@
-import { useState, useEffect } from 'react';
-import { History as HistoryIcon, Trash2, Search, ChevronRight } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { History as HistoryIcon, Trash2, Search, ChevronRight, AlertTriangle, X } from 'lucide-react';
+import { apiFetch } from '../utils/api';
+import { formatCompactDate } from '../utils/format';
+import type { ScanJob } from '../types/scan';
 
 export default function History({ onSelect }: { onSelect: (id: string) => void }) {
-  const [history, setHistory] = useState<any[]>([]);
+  const [history, setHistory] = useState<ScanJob[]>([]);
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  const fetchHistory = async () => {
+  const [confirmModal, setConfirmModal] = useState<{
+    type: 'single' | 'all';
+    id?: string;
+    title: string;
+    message: string;
+  } | null>(null);
+
+  const fetchHistory = useCallback(async () => {
     setLoading(true);
-    try {
-      const res = await fetch('/api/history');
-      const data = await res.json();
-      if (data.success) {
-        setHistory(data.data || []);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+    setError(null);
+    const res = await apiFetch<ScanJob[]>('/api/history');
+    if (res.aborted) return;
+
+    if (res.success && Array.isArray(res.data)) {
+      setHistory(res.data);
+    } else {
+      setError(res.error || 'Falha ao recuperar histórico de auditorias.');
     }
-  };
+    setLoading(false);
+  }, []);
 
   useEffect(() => {
     fetchHistory();
-  }, []);
+  }, [fetchHistory]);
 
-  const handleDeleteItem = async (id: string, e: React.MouseEvent) => {
+  const requestDeleteItem = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm('Excluir esta auditoria?')) {
-      return;
-    }
+    const item = history.find((h) => h.id === id);
+    setConfirmModal({
+      type: 'single',
+      id,
+      title: 'EXCLUIR AUDITORIA',
+      message: `Deseja realmente remover os registros da auditoria no alvo ${item?.target || id.slice(0, 8)}?`,
+    });
+  };
 
-    try {
-      const res = await fetch(`/api/scans/${id}`, { method: 'DELETE' });
-      const data = await res.json();
-      if (data.success) {
-        setHistory((prev) => prev.filter((item) => item.id !== id));
+  const requestClearHistory = () => {
+    setConfirmModal({
+      type: 'all',
+      title: 'LIMPAR TODO O HISTÓRICO',
+      message: 'Esta ação removerá todas as auditorias finalizadas do banco de dados local. Tarefas em execução serão mantidas.',
+    });
+  };
+
+  const executeConfirmedAction = async () => {
+    if (!confirmModal) return;
+
+    if (confirmModal.type === 'single' && confirmModal.id) {
+      const targetId = confirmModal.id;
+      setConfirmModal(null);
+      const res = await apiFetch(`/api/scans/${targetId}`, { method: 'DELETE' });
+      if (res.success) {
+        setHistory((prev) => prev.filter((item) => item.id !== targetId));
+      } else {
+        setError(res.error || 'Não foi possível excluir esta auditoria.');
       }
-    } catch (err: any) {
-      console.error(err);
+    } else if (confirmModal.type === 'all') {
+      setConfirmModal(null);
+      const res = await apiFetch('/api/history', { method: 'DELETE' });
+      if (res.success) {
+        fetchHistory();
+      } else {
+        setError(res.error || 'Não foi possível limpar o histórico.');
+      }
     }
   };
 
-  const handleClearHistory = async () => {
-    if (!window.confirm('Apagar histórico?')) {
-      return;
-    }
-
-    try {
-      const res = await fetch('/api/history', { method: 'DELETE' });
-      const data = await res.json();
-      if (data.success) {
-        setHistory([]);
-      }
-    } catch (err: any) {
-      console.error(err);
-    }
-  };
-
-  const filtered = history.filter((h: any) => {
-    const matchesSearch = (h.target || '').includes(search.trim());
+  const filtered = history.filter((h) => {
+    const matchesSearch = (h?.target || '').toLowerCase().includes(search.trim().toLowerCase());
     if (filter === 'all') return matchesSearch;
     if (filter === 'completed') return matchesSearch && h.status === 'completed';
     if (filter === 'failed') return matchesSearch && h.status === 'failed';
@@ -68,56 +87,57 @@ export default function History({ onSelect }: { onSelect: (id: string) => void }
     return matchesSearch;
   });
 
-  const getCompactDate = (h: any) => {
-    const ref = h.start_time || h.queued_at;
-    if (!ref) return 'N/A';
-    const d = new Date(ref);
-    const day = d.getDate().toString().padStart(2, '0');
-    const months = ['JAN', 'FEV', 'MAR', 'ABR', 'MAI', 'JUN', 'JUL', 'AGO', 'SET', 'OUT', 'NOV', 'DEZ'];
-    const month = months[d.getMonth()];
-    const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    return `${day} ${month} ${time}`;
-  };
-
   return (
     <div className="p-4 space-y-3 text-zinc-100 pb-28 max-w-2xl mx-auto font-mono">
       {/* Header */}
       <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
         <h2 className="text-base font-black tracking-widest text-emerald-400 uppercase flex items-center gap-1.5">
-          <HistoryIcon size={16} /> HISTÓRICO
+          <HistoryIcon size={16} /> HISTÓRICO DE SCANS
         </h2>
 
-        <button
-          onClick={handleClearHistory}
-          className="bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all uppercase"
-        >
-          <Trash2 size={12} /> LIMPAR
-        </button>
+        {history.length > 0 && (
+          <button
+            onClick={requestClearHistory}
+            className="bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800 px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all uppercase cursor-pointer"
+          >
+            <Trash2 size={12} /> LIMPAR
+          </button>
+        )}
       </div>
+
+      {error && (
+        <div role="alert" className="p-2.5 bg-rose-950/70 border border-rose-800 text-rose-300 text-xs rounded-xl flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <AlertTriangle size={14} className="shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button onClick={() => setError(null)} className="text-zinc-400 hover:text-white px-1 cursor-pointer">✕</button>
+        </div>
+      )}
 
       {/* Search Input */}
       <div className="relative">
         <input
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="PESQUISAR IP..."
+          placeholder="PESQUISAR POR IP OU HOSTNAME..."
           className="w-full bg-zinc-950 border border-zinc-800 p-2.5 rounded-lg text-xs text-emerald-400 placeholder-zinc-600 focus:outline-none focus:border-emerald-500 font-mono pl-8"
         />
-        <Search size={12} className="absolute left-2.5 top-3 text-zinc-600" />
+        <Search size={12} className="absolute left-2.5 top-3.5 text-zinc-600" />
       </div>
 
       {/* Filter Chips */}
       <div className="flex gap-1 overflow-x-auto text-[10px] font-bold pb-1">
         {[
           { id: 'all', label: 'TODOS' },
-          { id: 'completed', label: 'OK' },
-          { id: 'failed', label: 'FALHOU' },
-          { id: 'cancelled', label: 'CANCELADO' },
+          { id: 'completed', label: 'CONCLUÍDOS' },
+          { id: 'failed', label: 'FALHAS' },
+          { id: 'cancelled', label: 'CANCELADOS' },
         ].map((c) => (
           <button
             key={c.id}
             onClick={() => setFilter(c.id)}
-            className={`px-3 py-1 rounded-lg border uppercase transition-colors shrink-0 ${
+            className={`px-3 py-1 rounded-lg border uppercase transition-colors shrink-0 cursor-pointer ${
               filter === c.id
                 ? 'bg-emerald-400 text-black border-emerald-400 font-black'
                 : 'bg-zinc-950 text-zinc-400 border-zinc-800 hover:text-white'
@@ -132,12 +152,12 @@ export default function History({ onSelect }: { onSelect: (id: string) => void }
       {loading ? (
         <div className="text-xs text-center text-zinc-500 py-6">[ CARREGANDO HISTÓRICO ]</div>
       ) : filtered.length === 0 ? (
-        <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-800 text-center text-zinc-600 text-xs">
-          SEM REGISTROS
+        <div className="bg-zinc-950 p-6 rounded-xl border border-zinc-800 text-center text-zinc-600 text-xs">
+          NENHUM REGISTRO ENCONTRADO
         </div>
       ) : (
         <div className="grid gap-1.5 text-xs">
-          {filtered.map((h: any) => {
+          {filtered.map((h) => {
             const isRunning = h.status === 'running';
             const isQueued = h.status === 'queued';
             const canDelete = !isRunning && !isQueued;
@@ -147,11 +167,11 @@ export default function History({ onSelect }: { onSelect: (id: string) => void }
               <div
                 key={h.id}
                 onClick={() => onSelect(h.id)}
-                className="bg-zinc-950 hover:bg-zinc-900 p-2.5 rounded-xl border border-zinc-800 flex justify-between items-center cursor-pointer transition-colors"
+                className="bg-zinc-950 hover:bg-zinc-900 p-2.5 rounded-xl border border-zinc-800 hover:border-emerald-500/40 flex justify-between items-center cursor-pointer transition-colors"
               >
                 <div className="space-y-0.5 min-w-0">
                   <div className="flex items-center gap-2 text-[10px] text-zinc-500">
-                    <span>{getCompactDate(h)}</span>
+                    <span>{formatCompactDate(h.start_time || h.queued_at)}</span>
                   </div>
                   <div className="flex items-center gap-2">
                     <span className="font-bold text-white truncate">{h.target}</span>
@@ -165,9 +185,9 @@ export default function History({ onSelect }: { onSelect: (id: string) => void }
                   <ChevronRight size={14} className="text-zinc-600" />
                   {canDelete && (
                     <button
-                      onClick={(e) => handleDeleteItem(h.id, e)}
-                      className="p-1.5 text-zinc-500 hover:text-rose-400 hover:bg-rose-950/60 rounded-lg transition-colors"
-                      title="Excluir"
+                      onClick={(e) => requestDeleteItem(h.id, e)}
+                      className="p-1.5 text-zinc-500 hover:text-rose-400 hover:bg-rose-950/60 rounded-lg transition-colors cursor-pointer"
+                      title="Excluir auditoria"
                     >
                       <Trash2 size={14} />
                     </button>
@@ -176,6 +196,45 @@ export default function History({ onSelect }: { onSelect: (id: string) => void }
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/* In-app Confirmation Modal */}
+      {confirmModal && (
+        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+          <div className="bg-zinc-950 border border-rose-800/80 w-full max-w-sm rounded-2xl p-5 space-y-4 shadow-2xl">
+            <div className="flex justify-between items-center border-b border-zinc-800 pb-3">
+              <div className="flex items-center gap-2 text-rose-400 font-bold text-xs uppercase tracking-wider">
+                <AlertTriangle size={16} />
+                <span>{confirmModal.title}</span>
+              </div>
+              <button
+                onClick={() => setConfirmModal(null)}
+                className="p-1 rounded-lg hover:bg-zinc-900 text-zinc-400 hover:text-white cursor-pointer"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <p className="text-xs text-zinc-300 leading-relaxed font-sans">
+              {confirmModal.message}
+            </p>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                onClick={() => setConfirmModal(null)}
+                className="py-2.5 px-3 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 rounded-xl text-xs font-bold text-zinc-300 cursor-pointer uppercase transition-colors"
+              >
+                CANCELAR
+              </button>
+              <button
+                onClick={executeConfirmedAction}
+                className="py-2.5 px-3 bg-rose-600 hover:bg-rose-500 text-white rounded-xl text-xs font-bold cursor-pointer uppercase transition-colors"
+              >
+                CONFIRMAR
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

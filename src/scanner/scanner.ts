@@ -1,18 +1,34 @@
 import { spawn, execSync, ChildProcess } from 'child_process';
 import fs from 'fs/promises';
-import path from 'path';
-import { readDb, updateDb } from '../db/db.js';
+import { readDb, updateDb, appendLog } from '../db/db.js';
 import { parseNmapXML } from './parser.js';
 import { probeWebBatch } from './webProbe.js';
 import { resolveOutputPath, getOutputsDir } from './utils.js';
+import type { ParsedHost, WebProbeResult } from '../types/scan.js';
 
 const activeProcesses = new Map<string, ChildProcess>();
+const cancelledJobs = new Set<string>();
 const MAX_CONCURRENT_SCANS = 2;
 let isQueueProcessing = false;
 let needsRerun = false;
 
-// Root user detection
-export const isRoot = typeof process.getuid === 'function' ? process.getuid() === 0 : false;
+let cachedRawSocketSupport: boolean | null = null;
+
+export function canUseRawSockets(): boolean {
+  if (typeof process !== 'undefined' && process.env.FORCE_NON_ROOT === '1') return false;
+  if (typeof process.getuid !== 'function' || process.getuid() !== 0) return false;
+  if (cachedRawSocketSupport !== null) return cachedRawSocketSupport;
+
+  try {
+    execSync('nmap --privileged -sS 127.0.0.1 -p 80 --max-retries 0 --host-timeout 400ms >/dev/null 2>&1');
+    cachedRawSocketSupport = true;
+  } catch {
+    cachedRawSocketSupport = false;
+  }
+  return cachedRawSocketSupport;
+}
+
+export const isRoot = canUseRawSockets();
 
 async function killProcessGroupGraceful(proc: ChildProcess): Promise<void> {
   const pid = proc.pid;
@@ -20,10 +36,10 @@ async function killProcessGroupGraceful(proc: ChildProcess): Promise<void> {
 
   try {
     process.kill(-pid, 'SIGTERM');
-  } catch (e) {
+  } catch {
     try {
       proc.kill('SIGTERM');
-    } catch (e2) {}
+    } catch {}
   }
 
   await new Promise((r) => setTimeout(r, 300));
@@ -32,12 +48,12 @@ async function killProcessGroupGraceful(proc: ChildProcess): Promise<void> {
     process.kill(pid, 0);
     try {
       process.kill(-pid, 'SIGKILL');
-    } catch (e) {
+    } catch {
       try {
         proc.kill('SIGKILL');
-      } catch (e2) {}
+      } catch {}
     }
-  } catch (e) {
+  } catch {
     // Process already exited cleanly
   }
 }
@@ -52,10 +68,15 @@ export function validateTarget(target: string): boolean {
   if (cidrMatch) {
     const [, o1, o2, o3, o4, prefixStr] = cidrMatch;
     const octets = [Number(o1), Number(o2), Number(o3), Number(o4)];
-    if (octets.some((o) => isNaN(o) || o < 0 || o > 255)) return false;
+    if (octets.some((o) => Number.isNaN(o) || o < 0 || o > 255)) return false;
+
+    // Reject unspecified 0.0.0.0 or global broadcast 255.255.255.255
+    if (octets.every((o) => o === 0) || octets.every((o) => o === 255)) return false;
+
     if (prefixStr !== undefined) {
       const prefix = Number(prefixStr);
-      if (isNaN(prefix) || prefix < 0 || prefix > 32) return false;
+      // Reject /0 (entire IPv4 space)
+      if (Number.isNaN(prefix) || prefix < 1 || prefix > 32) return false;
     }
     return true;
   }
@@ -71,9 +92,7 @@ export function validateTarget(target: string): boolean {
   }
 
   const hostnameMatch = /^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\.)*[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/;
-  if (!hostnameMatch.test(clean)) return false;
-
-  return true;
+  return hostnameMatch.test(clean);
 }
 
 export function validateCustomPorts(customPorts?: string): boolean {
@@ -92,12 +111,12 @@ export function validateCustomPorts(customPorts?: string): boolean {
   for (const part of parts) {
     if (part.includes('-')) {
       const [startStr, endStr] = part.split('-').map(Number);
-      if (isNaN(startStr) || isNaN(endStr) || startStr < 1 || endStr > 65535 || startStr > endStr) {
+      if (Number.isNaN(startStr) || Number.isNaN(endStr) || startStr < 1 || endStr > 65535 || startStr > endStr) {
         return false;
       }
     } else {
       const p = Number(part);
-      if (isNaN(p) || p < 1 || p > 65535) return false;
+      if (Number.isNaN(p) || p < 1 || p > 65535) return false;
     }
   }
 
@@ -107,8 +126,8 @@ export function validateCustomPorts(customPorts?: string): boolean {
 export function buildNmapArgs(type: string, target: string, speed?: string, customPorts?: string): string[] {
   let args: string[] = [];
   const cleanTarget = target.trim();
-  const timing = speed && ['T2', 'T3', 'T4', 'T5'].includes(speed.toUpperCase()) 
-    ? `-${speed.toUpperCase()}` 
+  const timing = speed && ['T2', 'T3', 'T4', 'T5'].includes(speed.toUpperCase())
+    ? `-${speed.toUpperCase()}`
     : (type === 'stealth' ? '-T2' : '-T4');
 
   const forceNonRoot = typeof process !== 'undefined' && process.env.FORCE_NON_ROOT === '1';
@@ -220,7 +239,26 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
   return args;
 }
 
-export async function processQueue() {
+function enrichPermissionOrRuntimeError(rawStderr: string): string {
+  const lower = rawStderr.toLowerCase();
+  let output = rawStderr;
+
+  if (
+    lower.includes('requires root privileges') ||
+    lower.includes('root privileges') ||
+    lower.includes('requires root') ||
+    lower.includes('operation not permitted') ||
+    lower.includes('permission denied')
+  ) {
+    output += '\n\n[ERRO DE PERMISSÃO] Este perfil ou recurso requer privilégios elevados (root/CAP_NET_RAW). Execute como root ou escolha um perfil compatível sem root (ex: Rápido, Web, Serviços, Top 1000).';
+  } else if (lower.includes('address family not supported') || lower.includes('convert source address')) {
+    output += '\n\n[ERRO DE CAPABILIDADE DE REDE] O ambiente atual não permite envio de pacotes raw no kernel. Utilize perfis unprivileged (ex: Rápido, Web, Serviços, Top 1000).';
+  }
+
+  return output;
+}
+
+export async function processQueue(): Promise<void> {
   if (isQueueProcessing) {
     needsRerun = true;
     return;
@@ -229,15 +267,14 @@ export async function processQueue() {
 
   try {
     while (true) {
-      // Re-read DB at each iteration to ensure fresh, accurate state
       const db = await readDb();
-      const runningJobs = db.jobs.filter((j: any) => j.status === 'running');
+      const runningJobs = db.jobs.filter((j) => j.status === 'running');
 
       if (runningJobs.length >= MAX_CONCURRENT_SCANS) break;
 
       const queuedJobs = db.jobs
-        .filter((j: any) => j.status === 'queued')
-        .sort((a: any, b: any) => {
+        .filter((j) => j.status === 'queued')
+        .sort((a, b) => {
           const tA = new Date(a.queued_at || a.start_time || 0).getTime();
           const tB = new Date(b.queued_at || b.start_time || 0).getTime();
           return tA - tB;
@@ -250,15 +287,48 @@ export async function processQueue() {
         break;
       }
 
+      if (cancelledJobs.has(queuedJob.id)) {
+        await updateDb((database) => {
+          const j = database.jobs.find((job) => job.id === queuedJob.id);
+          if (j && j.status === 'queued') {
+            j.status = 'cancelled';
+            j.end_time = new Date().toISOString();
+          }
+        });
+        cancelledJobs.delete(queuedJob.id);
+        continue;
+      }
+
+      let claimed = false;
       await updateDb((database) => {
-        const j = database.jobs.find((job: any) => job.id === queuedJob.id);
-        if (j) {
+        const j = database.jobs.find((job) => job.id === queuedJob.id);
+        if (j && j.status === 'queued' && !cancelledJobs.has(queuedJob.id)) {
           j.status = 'running';
           j.start_time = new Date().toISOString();
+          claimed = true;
         }
       });
 
-      startJobExecution(queuedJob.id, queuedJob.target, queuedJob.type, queuedJob.speed, queuedJob.customPorts).catch(console.error);
+      if (!claimed) continue;
+
+      startJobExecution(
+        queuedJob.id,
+        queuedJob.target,
+        queuedJob.type,
+        queuedJob.speed,
+        queuedJob.customPorts || undefined
+      ).catch(async (err) => {
+        console.error('[START JOB FATAL ERROR]', err);
+        await updateDb((database) => {
+          const j = database.jobs.find((item) => item.id === queuedJob.id);
+          if (j && j.status === 'running') {
+            j.status = 'failed';
+            j.stderr = `Erro inesperado ao iniciar scan: ${err?.message || String(err)}`;
+            j.end_time = new Date().toISOString();
+          }
+        });
+        processQueue().catch(console.error);
+      });
     }
   } finally {
     isQueueProcessing = false;
@@ -269,61 +339,95 @@ export async function processQueue() {
   }
 }
 
-export async function runScan(jobId: string, target: string, type: string, speed?: string, customPorts?: string) {
+export async function runScan(jobId: string, target: string, type: string, speed?: string, customPorts?: string): Promise<void> {
   if (!validateTarget(target) || !validateCustomPorts(customPorts)) {
     await updateDb((db) => {
-      const job = db.jobs.find((j: any) => j.id === jobId);
+      const job = db.jobs.find((j) => j.id === jobId);
       if (job) {
         job.status = 'failed';
         job.stderr = 'Alvo ou porta customizada inválida.';
         job.end_time = new Date().toISOString();
       }
     });
+    await appendLog('WARN', `Scan ${jobId.slice(0, 8)} rejeitado: alvo/portas inválidas (${target}).`);
     return;
   }
 
   await processQueue();
 }
 
-async function startJobExecution(jobId: string, target: string, type: string, speed?: string, customPorts?: string) {
+async function startJobExecution(jobId: string, target: string, type: string, speed?: string, customPorts?: string): Promise<void> {
   if (activeProcesses.has(jobId)) {
     return;
   }
 
   const db = await readDb();
-  const job = db.jobs.find((j: any) => j.id === jobId);
-  // The job may have been cancelled between being marked 'running' and reaching this point
-  if (!job || job.status !== 'running') {
+  const job = db.jobs.find((j) => j.id === jobId);
+  if (!job || job.status !== 'running' || cancelledJobs.has(jobId)) {
+    cancelledJobs.delete(jobId);
     processQueue().catch(console.error);
     return;
   }
 
   const args = buildNmapArgs(job.type || type, job.target || target, job.speed || speed, job.customPorts || customPorts);
-  let nmapCommand = 'nmap';
+  let nmapAvailable = false;
 
   try {
-    execSync('command -v nmap');
-  } catch (e) {
-    nmapCommand = '';
+    execSync('nmap --version 2>/dev/null', { env: process.env });
+    nmapAvailable = true;
+  } catch {
+    nmapAvailable = false;
   }
 
-  if (!nmapCommand) {
+  if (!nmapAvailable) {
+    const msg = 'Nmap não encontrado no PATH do sistema. Instale o pacote nmap para executar auditorias.';
     await updateDb((database) => {
-      const j = database.jobs.find((item: any) => item.id === jobId);
-      if (j) {
+      const j = database.jobs.find((item) => item.id === jobId);
+      if (j && j.status !== 'cancelled') {
         j.status = 'failed';
-        j.stderr = 'Nmap não encontrado no PATH.';
+        j.stderr = msg;
         j.end_time = new Date().toISOString();
       }
     });
-    processQueue();
+    await appendLog('ERROR', `Falha no scan ${jobId.slice(0, 8)}: ${msg}`);
+    processQueue().catch(console.error);
     return;
   }
 
-  const fullCommand = `${nmapCommand} ${args.join(' ')}`;
+  if (cancelledJobs.has(jobId)) {
+    cancelledJobs.delete(jobId);
+    processQueue().catch(console.error);
+    return;
+  }
+
+  const fullCommand = `nmap ${args.join(' ')}`;
   console.log(`[SCAN RUN] ID: ${jobId} | Target: ${target} | Command: ${fullCommand}`);
 
-  const nmap = spawn(nmapCommand, args, { detached: true });
+  let nmap: ChildProcess;
+  try {
+    nmap = spawn('nmap', args, { detached: true });
+  } catch (spawnErr: any) {
+    const errMsg = `Falha ao iniciar processo Nmap: ${spawnErr?.message || String(spawnErr)}`;
+    await updateDb((database) => {
+      const j = database.jobs.find((item) => item.id === jobId);
+      if (j && j.status !== 'cancelled') {
+        j.status = 'failed';
+        j.stderr = errMsg;
+        j.end_time = new Date().toISOString();
+      }
+    });
+    await appendLog('ERROR', `Erro ao spawnar nmap (${jobId.slice(0, 8)}): ${errMsg}`);
+    processQueue().catch(console.error);
+    return;
+  }
+
+  if (cancelledJobs.has(jobId)) {
+    cancelledJobs.delete(jobId);
+    await killProcessGroupGraceful(nmap);
+    processQueue().catch(console.error);
+    return;
+  }
+
   activeProcesses.set(jobId, nmap);
 
   let finished = false;
@@ -334,9 +438,8 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
   const MAX_STDOUT_BYTES = 5 * 1024 * 1024; // 5 MB
 
   const timeoutMin = process.env.SCAN_TIMEOUT_MIN ? Number(process.env.SCAN_TIMEOUT_MIN) : 30;
-  const timeoutMs = (isNaN(timeoutMin) || timeoutMin <= 0 ? 30 : timeoutMin) * 60 * 1000;
+  const timeoutMs = (Number.isNaN(timeoutMin) || timeoutMin <= 0 ? 30 : timeoutMin) * 60 * 1000;
 
-  // 1a) Synchronously attach ALL listeners and setup timeout timer IMMEDIATELY after spawn
   const timer = setTimeout(async () => {
     console.warn(`[SCAN TIMEOUT] Job ID ${jobId} excedeu ${timeoutMin} min.`);
     if (finished) return;
@@ -344,7 +447,7 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
     timedOut = true;
     stderr += `\nTimeout de execução excedido (${timeoutMin} min).`;
     activeProcesses.delete(jobId);
-    killProcessGroupGraceful(nmap);
+    await killProcessGroupGraceful(nmap);
 
     if (stdout) {
       const outputPath = resolveOutputPath(jobId);
@@ -359,7 +462,7 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
     }
 
     await updateDb((database) => {
-      const currentJob = database.jobs.find((j: any) => j.id === jobId);
+      const currentJob = database.jobs.find((j) => j.id === jobId);
       if (currentJob && currentJob.status !== 'cancelled') {
         currentJob.status = 'failed';
         currentJob.stdout = stdout.length > 200 * 1024 ? stdout.substring(0, 200 * 1024) : stdout;
@@ -367,14 +470,14 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
         currentJob.end_time = new Date().toISOString();
       }
     });
-    processQueue();
+    await appendLog('WARN', `Scan ${jobId.slice(0, 8)} (${target}) atingiu timeout de ${timeoutMin} min.`);
+    processQueue().catch(console.error);
   }, timeoutMs);
 
-  // Decode as a stream so multi-byte UTF-8 characters split across chunks are not corrupted
-  nmap.stdout.setEncoding('utf8');
-  nmap.stderr.setEncoding('utf8');
+  nmap.stdout?.setEncoding('utf8');
+  nmap.stderr?.setEncoding('utf8');
 
-  nmap.stdout.on('data', (data) => {
+  nmap.stdout?.on('data', (data) => {
     if (stdout.length < MAX_STDOUT_BYTES) {
       stdout += data.toString();
       if (stdout.length >= MAX_STDOUT_BYTES && !isTruncated) {
@@ -385,29 +488,37 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
     }
   });
 
-  nmap.stderr.on('data', (data) => {
+  nmap.stderr?.on('data', (data) => {
     stderr += data.toString();
   });
 
-  nmap.on('error', async (err) => {
+  nmap.on('error', async (err: NodeJS.ErrnoException) => {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
     activeProcesses.delete(jobId);
-    stderr += `\nErro de execução no processo Nmap: ${err.message}`;
+
+    if (err.code === 'ENOENT') {
+      stderr += '\nNmap não encontrado no PATH do sistema.';
+    } else if (err.code === 'EACCES') {
+      stderr += '\nSem permissão para executar o binário Nmap.';
+    } else {
+      stderr += `\nErro de execução no processo Nmap: ${err.message}`;
+    }
 
     await updateDb((database) => {
-      const currentJob = database.jobs.find((j: any) => j.id === jobId);
+      const currentJob = database.jobs.find((j) => j.id === jobId);
       if (currentJob && currentJob.status !== 'cancelled') {
         currentJob.status = 'failed';
         currentJob.stderr = stderr.trim();
         currentJob.end_time = new Date().toISOString();
       }
     });
-    processQueue();
+    await appendLog('ERROR', `Erro no processo nmap (${jobId.slice(0, 8)}): ${err.message}`);
+    processQueue().catch(console.error);
   });
 
-  nmap.on('close', async (code) => {
+  nmap.on('close', async (code, signal) => {
     if (finished) return;
     finished = true;
     clearTimeout(timer);
@@ -415,19 +526,21 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
 
     if (timedOut) {
       stderr += `\nTimeout de execução excedido (${timeoutMin} min).`;
+    } else if (signal && code === null) {
+      stderr += `\nProcesso Nmap encerrado inesperadamente pelo sinal ${signal}.`;
     }
 
-    // Translate root privilege error if present
-    if (stderr.toLowerCase().includes('requires root privileges') || stderr.toLowerCase().includes('root privileges')) {
-      stderr += '\n\n[ERRO DE PERMISSÃO] Este perfil requer privilégios de root para ser executado. Execute o aplicativo como root (su no Termux) ou escolha um perfil que não exija root (ex: Fast, Web, Serviços, Top 1000).';
-    }
+    stderr = enrichPermissionOrRuntimeError(stderr);
 
-    let parsedData: any[] = [];
+    let parsedData: ParsedHost[] = [];
+    let xmlParseFailed = false;
     if (code === 0 && stdout && !timedOut) {
       try {
         parsedData = await parseNmapXML(stdout);
-      } catch (e) {
+      } catch (e: any) {
+        xmlParseFailed = true;
         console.error('[PARSER ERROR ON CLOSE]', e);
+        stderr += `\n[ERRO DE ANÁLISE XML] Falha ao interpretar a saída do Nmap: ${e?.message || 'XML inválido'}`;
       }
     }
 
@@ -440,13 +553,14 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
           await fs.mkdir(getOutputsDir(), { recursive: true });
           await fs.writeFile(outputPath, stdout, 'utf-8');
           savedOutputPath = outputPath;
-        } catch (e) {
+        } catch (e: any) {
           console.error('[OUTPUT WRITE ERROR]', e);
+          stderr += `\nAviso: Não foi possível gravar arquivo XML de saída (${e?.message || 'erro de disco'}).`;
         }
       }
     }
 
-    const isSuccess = code === 0 && !timedOut;
+    const isSuccess = code === 0 && !timedOut && !xmlParseFailed;
     const probeTasks: { target: string; port: string; protocol: string }[] = [];
     if (isSuccess) {
       for (const host of parsedData) {
@@ -466,34 +580,43 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
       }
     }
 
-    // Step 1: Save completed / failed status, summary, and outputPath (without storing raw XML stdout in db.json).
-    // webProbePending tells the UI to keep polling until the web results arrive in step 2.
     let shouldProbe = false;
+    let finalStatus: 'completed' | 'failed' | 'cancelled' = isSuccess ? 'completed' : 'failed';
+
     await updateDb((database) => {
-      const currentJob = database.jobs.find((j: any) => j.id === jobId);
-      if (currentJob && currentJob.status !== 'cancelled') {
-        currentJob.status = isSuccess ? 'completed' : 'failed';
+      const currentJob = database.jobs.find((j) => j.id === jobId);
+      if (currentJob) {
+        if (currentJob.status === 'cancelled') {
+          finalStatus = 'cancelled';
+          return;
+        }
+        currentJob.status = finalStatus;
         currentJob.outputPath = savedOutputPath;
         currentJob.stderr = stderr.trim();
         currentJob.exit_code = code;
         currentJob.parsedData = parsedData;
         currentJob.end_time = new Date().toISOString();
         delete currentJob.stdout;
-        shouldProbe = probeTasks.length > 0;
+        shouldProbe = isSuccess && probeTasks.length > 0;
         if (shouldProbe) currentJob.webProbePending = true;
       }
     });
 
-    // Step 2: Run Web Probes AFTER saving completion status
+    if (finalStatus === 'completed') {
+      await appendLog('INFO', `Scan ${jobId.slice(0, 8)} (${target}) concluído com sucesso (${parsedData.length} host(s)).`);
+    } else if (finalStatus === 'failed') {
+      await appendLog('WARN', `Scan ${jobId.slice(0, 8)} (${target}) falhou (exit=${code ?? signal ?? 'err'}).`);
+    }
+
     if (shouldProbe) {
-      let webResults: any[] = [];
+      let webResults: WebProbeResult[] = [];
       try {
         webResults = await probeWebBatch(probeTasks);
       } catch (e) {
         console.error('[WEB PROBE POST-PROCESS ERROR]', e);
       }
       await updateDb((database) => {
-        const currentJob = database.jobs.find((j: any) => j.id === jobId);
+        const currentJob = database.jobs.find((j) => j.id === jobId);
         if (currentJob) {
           currentJob.webResults = webResults;
           delete currentJob.webProbePending;
@@ -501,12 +624,11 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
       });
     }
 
-    processQueue();
+    processQueue().catch(console.error);
   });
 
-  // 1b) Only AFTER attaching listeners, update DB with PID and command info
   await updateDb((database) => {
-    const j = database.jobs.find((item: any) => item.id === jobId);
+    const j = database.jobs.find((item) => item.id === jobId);
     if (j) {
       j.pid = nmap.pid;
       j.nmapCommand = fullCommand;
@@ -517,21 +639,30 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
   });
 }
 
-export async function cancelScan(jobId: string) {
+export async function cancelScan(jobId: string): Promise<boolean> {
+  cancelledJobs.add(jobId);
+
   const proc = activeProcesses.get(jobId);
   if (proc) {
     activeProcesses.delete(jobId);
     await killProcessGroupGraceful(proc);
   }
 
+  let wasCancelled = false;
   await updateDb((database) => {
-    const job = database.jobs.find((j: any) => j.id === jobId);
+    const job = database.jobs.find((j) => j.id === jobId);
     if (job && (job.status === 'running' || job.status === 'queued')) {
       job.status = 'cancelled';
       job.end_time = new Date().toISOString();
       delete job.webProbePending;
+      wasCancelled = true;
     }
   });
 
+  if (wasCancelled) {
+    await appendLog('INFO', `Scan ${jobId.slice(0, 8)} cancelado pelo usuário.`);
+  }
+
   processQueue().catch(console.error);
+  return wasCancelled;
 }

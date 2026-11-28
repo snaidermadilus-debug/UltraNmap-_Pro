@@ -1,4 +1,7 @@
 import xml2js from 'xml2js';
+import type { ParsedScript, ParsedOSMatch, ParsedPort, ParsedHost } from '../types/scan.js';
+
+export type { ParsedScript, ParsedOSMatch, ParsedPort, ParsedHost };
 
 export class NmapXmlParseError extends Error {
   constructor(message: string) {
@@ -7,47 +10,15 @@ export class NmapXmlParseError extends Error {
   }
 }
 
-export interface ParsedScript {
-  id: string;
-  output: string;
-}
-
-export interface ParsedOSMatch {
-  name: string;
-  accuracy: string;
-}
-
-export interface ParsedPort {
-  port: string;
-  protocol: string;
-  state: string;
-  service: string;
-  product?: string;
-  version?: string;
-  extraInfo?: string;
-  reason?: string;
-  scripts?: ParsedScript[];
-}
-
-export interface ParsedHost {
-  address: string;
-  status: string;
-  reason?: string;
-  mac?: string;
-  vendor?: string;
-  hostname?: string;
-  ports: ParsedPort[];
-  osMatches?: ParsedOSMatch[];
-  hostScripts?: ParsedScript[];
-}
-
 function parseScripts(scriptData: any): ParsedScript[] {
   if (!scriptData) return [];
   const scripts = Array.isArray(scriptData) ? scriptData : [scriptData];
-  return scripts.map((s: any) => ({
-    id: String(s.id || 'script'),
-    output: String(s.output || '')
-  })).filter(s => s.output.trim().length > 0);
+  return scripts
+    .map((s: any) => ({
+      id: String(s.id || 'script'),
+      output: String(s.output || '')
+    }))
+    .filter((s) => s.output.trim().length > 0);
 }
 
 function parseOSMatches(osData: any): ParsedOSMatch[] {
@@ -85,7 +56,6 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
   }
 
   if (!result.nmaprun.host) {
-    // Valid nmaprun element with 0 hosts found
     return [];
   }
 

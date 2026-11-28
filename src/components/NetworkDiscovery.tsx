@@ -1,5 +1,7 @@
-import { useEffect, useState } from 'react';
-import { Wifi, Search, RefreshCw, ArrowRight, ShieldCheck, Zap, Server, Globe, Cpu, X, Play } from 'lucide-react';
+import { useEffect, useState, useCallback } from 'react';
+import { Wifi, Search, RefreshCw, ArrowRight, Zap, Server, Globe, Cpu, X, AlertTriangle } from 'lucide-react';
+import { apiFetch } from '../utils/api';
+import type { LocalNetworkInfo, ScanJob, ScanProfileId } from '../types/scan';
 
 interface NetworkDiscoveryProps {
   onSelectTarget: (target: string) => void;
@@ -7,122 +9,124 @@ interface NetworkDiscoveryProps {
 }
 
 export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: NetworkDiscoveryProps) {
-  const [netInfo, setNetInfo] = useState<any>(null);
+  const [netInfo, setNetInfo] = useState<LocalNetworkInfo | null>(null);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [activeJobId, setActiveJobId] = useState<string | null>(null);
-  const [scanResult, setScanResult] = useState<any>(null);
+  const [scanResult, setScanResult] = useState<ScanJob | null>(null);
   const [selectedHostModal, setSelectedHostModal] = useState<string | null>(null);
   const [quickScanLoading, setQuickScanLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  const fetchNetwork = async () => {
+  const fetchNetwork = useCallback(async () => {
     setLoading(true);
+    setScanError(null);
     try {
-      const res = await fetch('/api/network');
-      const data = await res.json();
-      if (data.success) {
-        setNetInfo(data.data);
+      const res = await apiFetch<LocalNetworkInfo>('/api/network');
+      if (res.success && res.data) {
+        setNetInfo(res.data);
+      } else if (!res.aborted) {
+        setScanError(res.error || 'Falha ao detectar parâmetros da rede local.');
       }
-    } catch (e) {
-      console.error(e);
+    } catch (e: any) {
+      setScanError(e?.message || 'Erro de conexão ao consultar rede.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchNetwork();
-  }, []);
+  }, [fetchNetwork]);
 
   useEffect(() => {
     if (!activeJobId) return;
 
+    let isSubscribed = true;
     const poll = async () => {
-      try {
-        const res = await fetch(`/api/scans/${activeJobId}`);
-        if (res.status === 404) {
-          setScanError('O job de descoberta não foi encontrado (pode ter sido removido).');
+      const res = await apiFetch<ScanJob>(`/api/scans/${activeJobId}`);
+      if (!isSubscribed || res.aborted) return;
+
+      if (res.status === 404) {
+        setScanError('A auditoria de descoberta não foi encontrada (pode ter sido cancelada ou excluída).');
+        setScanning(false);
+        setActiveJobId(null);
+        return;
+      }
+
+      if (res.success && res.data) {
+        const job = res.data;
+        if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
+          setScanResult(job);
           setScanning(false);
           setActiveJobId(null);
-          return;
-        }
-        const data = await res.json();
-        if (data.success) {
-          const job = data.data;
-          if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
-            setScanResult(job);
-            setScanning(false);
-            setActiveJobId(null);
-            if (job.status === 'failed') {
-              setScanError(job.stderr || 'A varredura da rede falhou.');
-            } else if (job.status === 'cancelled') {
-              setScanError('A varredura da rede foi cancelada.');
-            }
+          if (job.status === 'failed') {
+            setScanError(job.stderr || 'A varredura da rede falhou.');
+          } else if (job.status === 'cancelled') {
+            setScanError('A varredura da rede foi cancelada.');
           }
         }
-      } catch (e) {
-        console.error(e);
+      } else {
+        setScanError(res.error || 'Falha ao acompanhar varredura de rede no servidor.');
       }
     };
 
     const interval = setInterval(poll, 2000);
-    return () => clearInterval(interval);
+    return () => {
+      isSubscribed = false;
+      clearInterval(interval);
+    };
   }, [activeJobId]);
 
   const startNetworkScan = async () => {
-    if (!netInfo?.cidr || netInfo.cidr === 'não detectado') return;
+    if (!netInfo?.cidr || netInfo.cidr === 'não detectado') {
+      setScanError('Nenhum CIDR detectado. Verifique se o servidor possui conectividade de rede.');
+      return;
+    }
     setScanning(true);
     setScanResult(null);
     setScanError(null);
 
-    try {
-      const res = await fetch('/api/network/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ cidr: netInfo.cidr }),
-      });
-      const data = await res.json();
-      if (data.success) {
-        setActiveJobId(data.data.id);
-      } else {
-        setScanError(data.error || 'Não foi possível iniciar a varredura da rede.');
-        setScanning(false);
-      }
-    } catch (e) {
-      console.error(e);
-      setScanError('Falha de conexão com o servidor.');
+    const res = await apiFetch<{ id: string; target: string }>('/api/network/scan', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cidr: netInfo.cidr }),
+    });
+
+    if (res.success && res.data?.id) {
+      setActiveJobId(res.data.id);
+    } else {
+      setScanError(res.error || 'Não foi possível iniciar a varredura da rede.');
       setScanning(false);
     }
   };
 
-  const handleQuickScan = async (profile: string) => {
+  const handleQuickScan = async (profile: ScanProfileId) => {
     if (!selectedHostModal) return;
     setQuickScanLoading(true);
-    try {
-      const res = await fetch('/api/scans', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target: selectedHostModal, type: profile }),
-      });
-      const data = await res.json();
-      if (data.success && data.data?.id) {
-        setSelectedHostModal(null);
-        if (onSelectJob) {
-          onSelectJob(data.data.id);
-        } else {
-          onSelectTarget(selectedHostModal);
-        }
+    setScanError(null);
+
+    const res = await apiFetch<{ id: string }>('/api/scans', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ target: selectedHostModal, type: profile }),
+    });
+
+    if (res.success && res.data?.id) {
+      setSelectedHostModal(null);
+      if (onSelectJob) {
+        onSelectJob(res.data.id);
+      } else {
+        onSelectTarget(selectedHostModal);
       }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setQuickScanLoading(false);
+    } else {
+      setScanError(res.error || 'Erro ao disparar scan rápido.');
     }
+    setQuickScanLoading(false);
   };
 
   const hosts = scanResult?.parsedData || [];
-  const activeHosts = hosts.filter((h: any) => h.status === 'up');
+  const activeHosts = hosts.filter((h) => h && h.status === 'up');
 
   return (
     <div className="p-4 space-y-4 text-zinc-100 pb-28 max-w-2xl mx-auto font-mono">
@@ -130,18 +134,18 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
       <div className="flex justify-between items-center border-b border-zinc-800 pb-2">
         <div>
           <h2 className="text-base font-black tracking-widest text-emerald-400 uppercase flex items-center gap-1.5">
-            <Wifi size={16} /> NETWORK DISCOVERY
+            <Wifi size={16} /> DESCOBERTA DE REDE
           </h2>
-          <p className="text-[10px] text-zinc-400">
-            {netInfo?.cidr && netInfo.cidr !== 'não detectado' 
-              ? `REDES CONECTADAS: ${netInfo.cidr}` 
-              : 'ANALISANDO CIDR LOCAL...'}
+          <p className="text-[10px] text-zinc-400 uppercase">
+            {netInfo?.cidr && netInfo.cidr !== 'não detectado'
+              ? `REDES CONECTADAS: ${netInfo.cidr}`
+              : 'ANALISANDO ROTEAMENTO LOCAL...'}
           </p>
         </div>
 
-        <button 
-          onClick={fetchNetwork} 
-          className="p-2 bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white rounded-lg flex items-center gap-1 text-[10px] font-bold"
+        <button
+          onClick={fetchNetwork}
+          className="p-2 bg-zinc-900 border border-zinc-800 hover:border-zinc-700 text-zinc-400 hover:text-white rounded-lg flex items-center gap-1 text-[10px] font-bold uppercase transition-colors cursor-pointer"
         >
           <RefreshCw size={12} className={loading ? 'animate-spin' : ''} /> ATUALIZAR
         </button>
@@ -151,9 +155,9 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
       <div className="bg-zinc-950 p-3 rounded-xl border border-zinc-800 space-y-3">
         {loading ? (
           <div className="text-xs text-emerald-400 py-3 text-center">
-            [ DETECTANDO ROUTING TABLE E INTERFACE DE REDE... ]
+            [ DETECTANDO TABELA DE ROTAS E INTERFACE DE REDE... ]
           </div>
-        ) : netInfo && netInfo.cidr !== 'não detectado' ? (
+        ) : netInfo && netInfo.cidr && netInfo.cidr !== 'não detectado' ? (
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[10px]">
             <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
               <span className="text-zinc-500 block uppercase font-bold">IP LOCAL</span>
@@ -165,23 +169,24 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
             </div>
             <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
               <span className="text-zinc-500 block uppercase font-bold">GATEWAY</span>
-              <span className="font-bold text-zinc-200 truncate block">{netInfo.gateway}</span>
+              <span className="font-bold text-zinc-200 truncate block">{netInfo.gateway || 'N/A'}</span>
             </div>
             <div className="bg-zinc-900 p-2 rounded-lg border border-zinc-800">
               <span className="text-zinc-500 block uppercase font-bold">INTERFACE</span>
-              <span className="font-bold text-purple-400 truncate block">{netInfo.interface}</span>
+              <span className="font-bold text-purple-400 truncate block">{netInfo.interface || 'N/A'}</span>
             </div>
           </div>
         ) : (
-          <div className="text-xs text-rose-400 p-2 bg-rose-950/40 rounded-lg border border-rose-900">
-            Não foi possível detectar a rede local. Verifique as permissões de rede.
+          <div className="text-xs text-amber-300 p-2.5 bg-amber-950/40 rounded-lg border border-amber-900/60 flex items-center gap-2">
+            <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+            <span>Nenhuma rede local detectada. O servidor pode estar em container isolado.</span>
           </div>
         )}
 
         <button
           onClick={startNetworkScan}
-          disabled={scanning || !netInfo || netInfo.cidr === 'não detectado'}
-          className="w-full py-3.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 text-black rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 uppercase tracking-wider transition-all"
+          disabled={scanning || !netInfo?.cidr || netInfo.cidr === 'não detectado'}
+          className="w-full py-3.5 bg-emerald-400 hover:bg-emerald-300 disabled:opacity-40 text-black rounded-xl font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-950/40 uppercase tracking-wider transition-all cursor-pointer"
         >
           {scanning ? (
             <>
@@ -189,15 +194,16 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
             </>
           ) : (
             <>
-              <Search size={16} /> [ ◉ SCAN NETWORK ]
+              <Search size={16} /> [ ◉ VARRER DISPOSITIVOS NA REDE ]
             </>
           )}
         </button>
       </div>
 
-      {scanError && !scanning && (
-        <div role="alert" className="bg-red-950/40 p-3 rounded-xl border border-red-900/50 text-xs text-red-400">
-          {scanError}
+      {scanError && (
+        <div role="alert" className="bg-red-950/60 p-3 rounded-xl border border-red-900/60 text-xs text-red-300 flex items-center justify-between gap-2">
+          <span>{scanError}</span>
+          <button onClick={() => setScanError(null)} className="text-zinc-400 hover:text-white px-2 py-0.5 text-xs font-bold cursor-pointer">✕</button>
         </div>
       )}
 
@@ -207,7 +213,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
           <div className="inline-block p-3 bg-emerald-950/60 rounded-full border border-emerald-700/40">
             <Search size={22} className="text-emerald-400 animate-pulse" />
           </div>
-          <p className="font-bold text-xs text-emerald-400 uppercase">[ VARRENDO ALVOS ATIVOS VIA ARP/ICMP ]</p>
+          <p className="font-bold text-xs text-emerald-400 uppercase">[ VARRENDO ALVOS ATIVOS VIA SONDA NMAP ]</p>
           <p className="text-[10px] text-zinc-400">
             AGUARDE RESPOSTAS EM <span className="text-cyan-400 font-bold">{netInfo?.cidr}</span>...
           </p>
@@ -218,9 +224,9 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
         <div className="space-y-3">
           <div className="flex justify-between items-center text-xs">
             <span className="font-bold text-zinc-300 uppercase tracking-widest">
-              [ HOSTS ENCONTRADOS ({activeHosts.length}) ]
+              [ DISPOSITIVOS DETECTADOS ({activeHosts.length}) ]
             </span>
-            <span className="text-[10px] text-zinc-500 font-mono">JOB: {scanResult.id.slice(0, 8)}</span>
+            <span className="text-[10px] text-zinc-500 font-mono">ID: {scanResult.id.slice(0, 8)}</span>
           </div>
 
           {activeHosts.length === 0 ? (
@@ -229,7 +235,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
             </div>
           ) : (
             <div className="grid gap-2">
-              {activeHosts.map((host: any, idx: number) => {
+              {activeHosts.map((host, idx) => {
                 const isGateway = host.address === netInfo?.gateway;
                 const isSelf = host.address === netInfo?.ip;
 
@@ -246,12 +252,12 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
                           <span className="font-bold text-xs text-white truncate">{host.address}</span>
                           {isSelf && (
                             <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 shrink-0">
-                              MEU IP
+                              ESTE DISPOSITIVO
                             </span>
                           )}
                           {isGateway && (
                             <span className="text-[9px] font-bold px-1.5 py-0.2 rounded bg-purple-950 text-purple-300 border border-purple-800 shrink-0">
-                              ROUTER
+                              ROTEADOR
                             </span>
                           )}
                         </div>
@@ -264,7 +270,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
                     </div>
 
                     <div className="flex items-center gap-1 text-[10px] text-emerald-400 font-bold shrink-0">
-                      <span>AÇÕES</span>
+                      <span>AUDITAR</span>
                       <ArrowRight size={14} />
                     </div>
                   </div>
@@ -284,47 +290,47 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
                 <span className="text-[9px] text-emerald-400 font-bold uppercase tracking-widest">[ AÇÃO RÁPIDA DE SCAN ]</span>
                 <h3 className="text-base font-bold text-white font-mono">{selectedHostModal}</h3>
               </div>
-              <button 
+              <button
                 onClick={() => setSelectedHostModal(null)}
-                className="p-1 rounded-lg hover:bg-zinc-900 text-zinc-400 hover:text-white"
+                className="p-1 rounded-lg hover:bg-zinc-900 text-zinc-400 hover:text-white cursor-pointer"
               >
                 <X size={18} />
               </button>
             </div>
 
             <p className="text-xs text-zinc-400">
-              Selecione o perfil de auditoria Nmap para disparar imediatamente contra este host:
+              Selecione o perfil de auditoria Nmap para disparar imediatamente contra este host autorizado:
             </p>
 
             <div className="grid grid-cols-2 gap-2 text-xs font-bold font-mono">
               <button
                 onClick={() => handleQuickScan('fast')}
                 disabled={quickScanLoading}
-                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-emerald-400 disabled:opacity-40"
+                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-emerald-400 disabled:opacity-40 cursor-pointer"
               >
-                <Zap size={14} /> [ FAST ]
+                <Zap size={14} /> [ RÁPIDO ]
               </button>
-              
+
               <button
                 onClick={() => handleQuickScan('top1000')}
                 disabled={quickScanLoading}
-                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-cyan-400 disabled:opacity-40"
+                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-cyan-400 disabled:opacity-40 cursor-pointer"
               >
-                <Server size={14} /> [ PORTS ]
+                <Server size={14} /> [ 1000 PORTAS ]
               </button>
 
               <button
                 onClick={() => handleQuickScan('services')}
                 disabled={quickScanLoading}
-                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-purple-400 disabled:opacity-40"
+                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-purple-400 disabled:opacity-40 cursor-pointer"
               >
-                <Cpu size={14} /> [ SERVICES ]
+                <Cpu size={14} /> [ SERVIÇOS ]
               </button>
 
               <button
                 onClick={() => handleQuickScan('web')}
                 disabled={quickScanLoading}
-                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-amber-400 disabled:opacity-40"
+                className="p-3 bg-zinc-900 hover:bg-emerald-400 hover:text-black border border-zinc-800 rounded-xl flex items-center justify-center gap-1.5 transition-all text-amber-400 disabled:opacity-40 cursor-pointer"
               >
                 <Globe size={14} /> [ WEB ]
               </button>
@@ -336,9 +342,9 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
                 setSelectedHostModal(null);
                 onSelectTarget(target);
               }}
-              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-xs font-bold rounded-xl border border-zinc-700 text-center block"
+              className="w-full py-2.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-300 text-xs font-bold rounded-xl border border-zinc-700 text-center block cursor-pointer transition-colors"
             >
-              [ CONFIGURAR AVANÇADO NO SCANNER ]
+              [ PERSONALIZAR NO SCANNER ]
             </button>
           </div>
         </div>
@@ -346,4 +352,3 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
     </div>
   );
 }
-
