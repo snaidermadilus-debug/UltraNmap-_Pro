@@ -49,8 +49,14 @@ export default class ErrorBoundary extends Component<Props, State> {
   public render() {
     if (this.state.hasError) {
       return (
-        <div className="p-6 max-w-lg mx-auto text-zinc-100 font-mono space-y-4 my-8">
-          <div className="bg-zinc-950 border border-rose-800/80 rounded-2xl p-5 shadow-2xl space-y-4">
+        <div
+          className="p-6 max-w-lg mx-auto text-zinc-100 font-mono space-y-4 my-8"
+          style={{ backgroundColor: '#09090b', color: '#f4f4f5', minHeight: '100vh' }}
+        >
+          <div
+            className="bg-zinc-950 border border-rose-800/80 rounded-2xl p-5 shadow-2xl space-y-4"
+            style={{ backgroundColor: '#09090b', borderColor: '#9f1239' }}
+          >
             <div className="flex items-center gap-3 border-b border-rose-900/60 pb-3">
               <div className="p-2.5 bg-rose-950/80 rounded-xl border border-rose-800 text-rose-400">
                 <AlertTriangle size={20} />

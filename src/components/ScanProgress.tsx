@@ -169,11 +169,11 @@ export default function ScanProgress({ job, onCancel, onViewDetails, cancelling 
           <div className="w-full grid grid-cols-2 gap-3 text-left border-t border-b border-zinc-800/80 py-3.5 text-xs">
             <div className="space-y-0.5">
               <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest block">ALVO (TARGET)</span>
-              <p className="font-bold text-zinc-100 truncate">{job?.target || 'N/A'}</p>
+              <p className="font-bold text-zinc-100 truncate">{String(job?.target || 'N/A')}</p>
             </div>
             <div className="space-y-0.5">
               <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest block">PERFIL (PROFILE)</span>
-              <p className="font-bold text-emerald-400 uppercase">{job?.type || 'FAST'}</p>
+              <p className="font-bold text-emerald-400 uppercase">{String(job?.type || 'FAST')}</p>
             </div>
             <div className="space-y-0.5">
               <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-widest block">TEMPO DE SCAN</span>
@@ -187,7 +187,7 @@ export default function ScanProgress({ job, onCancel, onViewDetails, cancelling 
                 isFailed ? 'text-rose-400' :
                 isQueued ? 'text-amber-400' : 'text-zinc-400'
               }`}>
-                {isQueued ? 'QUEUED (NA FILA)' : isRunning ? 'RUNNING (EXECUTANDO)' : (job?.status || 'UNKNOWN').toUpperCase()}
+                {isQueued ? 'QUEUED (NA FILA)' : isRunning ? 'RUNNING (EXECUTANDO)' : String(job?.status || 'UNKNOWN').toUpperCase()}
               </p>
             </div>
           </div>
@@ -235,7 +235,7 @@ export default function ScanProgress({ job, onCancel, onViewDetails, cancelling 
               </div>
               {job?.stderr ? (
                 <pre className="text-[10px] text-rose-200 bg-black/60 p-2.5 rounded-xl border border-rose-900/60 font-mono whitespace-pre-wrap max-h-36 overflow-y-auto">
-                  {job.stderr}
+                  {typeof job.stderr === 'string' ? job.stderr : JSON.stringify(job.stderr, null, 2)}
                 </pre>
               ) : (
                 <p className="text-xs text-rose-300 font-medium">

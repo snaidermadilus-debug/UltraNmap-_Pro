@@ -547,12 +547,12 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
             <AlertCircle size={16} /> [ FALHA NA EXECUÇÃO DA AUDITORIA ]
           </h4>
           <div className="text-[11px] bg-black p-3 rounded-xl border border-rose-900/60 space-y-1">
-            <p><span className="text-rose-400">Comando:</span> {nmapCommand || 'N/A'}</p>
-            <p><span className="text-rose-400">Exit Code:</span> {exit_code ?? 'Desconhecido'}</p>
+            <p><span className="text-rose-400">Comando:</span> {String(nmapCommand || 'N/A')}</p>
+            <p><span className="text-rose-400">Exit Code:</span> {exit_code !== undefined && exit_code !== null ? String(exit_code) : 'Desconhecido'}</p>
           </div>
           {stderr && (
             <pre className="text-[10px] p-3 bg-rose-950/60 rounded-xl border border-rose-900 overflow-x-auto text-rose-200 whitespace-pre-wrap font-mono">
-              {stderr}
+              {typeof stderr === 'string' ? stderr : JSON.stringify(stderr, null, 2)}
             </pre>
           )}
         </div>
@@ -707,13 +707,13 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
             <div className="space-y-1">
               <span className="text-[9px] font-bold text-zinc-500 uppercase">Comando Executado:</span>
               <p className="text-xs text-emerald-400 bg-zinc-950 p-2.5 rounded-xl border border-zinc-800 overflow-x-auto">
-                {nmapCommand || 'nmap -oX -'}
+                {String(nmapCommand || 'nmap -oX -')}
               </p>
             </div>
 
             <div className="space-y-1">
               <span className="text-[9px] font-bold text-zinc-500 uppercase">Exit Code:</span>
-              <p className="text-xs text-zinc-300">{exit_code ?? 'Indeterminado'}</p>
+              <p className="text-xs text-zinc-300">{exit_code !== undefined && exit_code !== null ? String(exit_code) : 'Indeterminado'}</p>
             </div>
 
             {rawError && (
@@ -728,7 +728,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                 <p className="text-xs text-emerald-400 font-mono py-2">[ Carregando saída bruta... ]</p>
               ) : (
                 <pre className="bg-zinc-950 p-3 rounded-xl text-[10px] text-emerald-400 overflow-x-auto max-h-64 border border-zinc-800">
-                  {rawOutput || stdout || 'Sem saída em stdout'}
+                  {String(rawOutput || stdout || 'Sem saída em stdout')}
                 </pre>
               )}
             </div>
@@ -737,7 +737,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
               <div className="space-y-1">
                 <span className="text-[9px] font-bold text-rose-400 uppercase">Saída Stderr:</span>
                 <pre className="bg-rose-950/40 p-3 rounded-xl text-[10px] text-rose-200 overflow-x-auto max-h-48 border border-rose-900">
-                  {stderr}
+                  {typeof stderr === 'string' ? stderr : JSON.stringify(stderr, null, 2)}
                 </pre>
               </div>
             )}
