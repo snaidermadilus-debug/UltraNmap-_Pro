@@ -63,9 +63,10 @@ export default function Dashboard({ setActiveTab, onSelectJob }: DashboardProps)
       let totalWebServers = 0;
 
       jobs.forEach((j) => {
+        if (!j) return;
         if (Array.isArray(j.parsedData)) {
           j.parsedData.forEach((h) => {
-            if (Array.isArray(h.ports)) {
+            if (h && Array.isArray(h.ports)) {
               totalOpenPorts += h.ports.filter((p) => p && p.state === 'open').length;
             }
           });

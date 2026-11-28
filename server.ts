@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import { execSync, execFileSync } from 'child_process';
+import http from 'http';
 import os from 'os';
 import crypto from 'crypto';
 import path from 'path';
@@ -268,6 +269,9 @@ export async function startServer() {
   await updateDb((db) => {
     if (Array.isArray(db.jobs)) {
       db.jobs.forEach((job) => {
+        if (job.webProbePending) {
+          delete job.webProbePending;
+        }
         if (job.status === 'running' || job.status === 'queued') {
           if (job.status === 'running') killOrphanScan(job.pid);
           job.status = 'failed';
@@ -642,6 +646,8 @@ export async function startServer() {
     });
   });
 
+  const server = http.createServer(app);
+
   if (process.env.NODE_ENV === 'production') {
     const distIndex = path.resolve('dist/index.html');
     try {
@@ -659,8 +665,12 @@ export async function startServer() {
   } else {
     try {
       const { createServer: createViteServer } = await import('vite');
+      const hmrDisabled = process.env.DISABLE_HMR === 'true';
       const vite = await createViteServer({
-        server: { middlewareMode: true },
+        server: {
+          middlewareMode: true,
+          hmr: hmrDisabled ? false : { server }
+        },
         appType: 'spa'
       });
       app.use(vite.middlewares);
@@ -674,7 +684,7 @@ export async function startServer() {
     }
   }
 
-  const server = app.listen(PORT, HOST, () => {
+  server.listen(PORT, HOST, () => {
     console.log(`Server running at http://${HOST}:${PORT}`);
   });
 

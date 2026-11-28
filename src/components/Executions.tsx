@@ -14,7 +14,8 @@ function Timer({ startTime, status }: { startTime: string | null; status: string
   useEffect(() => {
     if (status !== 'running' || !startTime) return;
 
-    const start = new Date(startTime).getTime();
+    const rawStart = new Date(startTime).getTime();
+    const start = Number.isNaN(rawStart) ? Date.now() : rawStart;
     const update = () => setElapsed(Math.max(0, Math.floor((Date.now() - start) / 1000)));
     update();
     const interval = setInterval(update, 1000);

@@ -16,7 +16,12 @@ export default defineConfig(() => {
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits.
-      watch: process.env.DISABLE_HMR === 'true' ? null : {},
+      // When watching is enabled (e.g., Termux local dev), ignore scan data & temp files so scans never trigger reloads.
+      watch: process.env.DISABLE_HMR === 'true'
+        ? null
+        : {
+            ignored: ['**/data/**', '**/dist/**', '**/tests/**', '**/*.tmp'],
+          },
     },
   };
 });

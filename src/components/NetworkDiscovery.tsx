@@ -51,8 +51,12 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
         const res = await apiFetch<ScanJob>(`/api/scans/${activeJobId}`);
         if (!isSubscribed || res.aborted) return;
 
-        if (res.status === 404) {
-          setScanError('A auditoria de descoberta não foi encontrada (pode ter sido cancelada ou excluída).');
+        if (res.status === 404 || res.status === 400 || res.status === 401) {
+          setScanError(
+            res.status === 404
+              ? 'A auditoria de descoberta não foi encontrada (pode ter sido cancelada ou excluída).'
+              : (res.error || 'Falha ao consultar varredura de rede no servidor.')
+          );
           setScanning(false);
           setActiveJobId(null);
           return;

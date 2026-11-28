@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
 import { Shield, ExternalLink, Terminal, CheckCircle2, XCircle, AlertCircle, Server, Globe, ChevronLeft, ChevronRight, Cpu, RefreshCw } from 'lucide-react';
 import ScanProgress from './ScanProgress';
-import { isVulnerableOutput } from '../scanner/utils';
+import { isVulnerableOutput } from '../utils/format';
 import { apiFetch } from '../utils/api';
 import type { ParsedPort, ScanJob } from '../types/scan';
 
@@ -28,19 +28,47 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
   const [rawOutput, setRawOutput] = useState<string | null>(null);
   const [rawError, setRawError] = useState<string | null>(null);
   const [loadingRaw, setLoadingRaw] = useState(false);
+  const [terminalError, setTerminalError] = useState(false);
   const inFlightRef = useRef(false);
   const hostInitializedRef = useRef(false);
+  const mountedRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const fetchJob = useCallback(async () => {
-    if (!id || inFlightRef.current) return;
+    if (!id) {
+      setFetchError('ID da auditoria não informado.');
+      setTerminalError(true);
+      setLoading(false);
+      return;
+    }
+    if (inFlightRef.current) return;
     inFlightRef.current = true;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      const res = await apiFetch<ScanJob>(`/api/scans/${id}`);
-      if (res.aborted) return;
+      const res = await apiFetch<ScanJob>(`/api/scans/${id}`, { signal: controller.signal });
+      if (!mountedRef.current || res.aborted) return;
 
       if (res.status === 404) {
         setFetchError('Auditoria não encontrada no servidor (pode ter sido excluída).');
         setJob(null);
+        setTerminalError(true);
+        setLoading(false);
+        return;
+      }
+
+      if (res.status === 400 || res.status === 401) {
+        setFetchError(res.error || 'Requisição inválida ou não autorizada para esta auditoria.');
+        setTerminalError(true);
         setLoading(false);
         return;
       }
@@ -48,6 +76,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
       if (res.success && res.data) {
         setJob(res.data);
         setFetchError(null);
+        setTerminalError(false);
       } else {
         setFetchError(res.error || 'Não foi possível carregar os dados da auditoria.');
       }
@@ -57,12 +86,12 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
     }
   }, [id]);
 
-  // Initial fetch & smart polling: stop once job finishes and webProbePending clears
+  // Initial fetch & smart polling: stop once job finishes and webProbePending clears, or on terminal error
   useEffect(() => {
     fetchJob();
   }, [fetchJob]);
 
-  const isActivePolling = !job || job.status === 'queued' || job.status === 'running' || Boolean(job.webProbePending);
+  const isActivePolling = !terminalError && (!job || job.status === 'queued' || job.status === 'running' || Boolean(job.webProbePending));
 
   useEffect(() => {
     if (!isActivePolling) return;
@@ -147,7 +176,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
             </button>
           )}
           <button
-            onClick={() => { setLoading(true); setFetchError(null); fetchJob(); }}
+            onClick={() => { setLoading(true); setFetchError(null); setTerminalError(false); fetchJob(); }}
             className="p-2.5 bg-emerald-500 text-black rounded-xl text-xs font-bold hover:bg-emerald-400 transition-colors cursor-pointer"
           >
             [ TENTAR NOVAMENTE ]
@@ -169,7 +198,10 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
     );
   }
 
-  const { parsedData, status = 'queued', target = '', type = 'fast', stdout, stderr, nmapCommand, exit_code, webResults } = job;
+  const { parsedData, stdout, stderr, nmapCommand, exit_code, webResults } = job;
+  const status = String(job.status || 'queued').toLowerCase();
+  const target = String(job.target || '');
+  const type = String(job.type || 'fast');
 
   if (viewMode === 'progress') {
     return (
@@ -220,24 +252,38 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
     );
   }
 
-  const hostsList = Array.isArray(parsedData) ? parsedData : [];
+  const hostsList = Array.isArray(parsedData) ? parsedData.filter((h) => Boolean(h && typeof h === 'object')) : [];
   const activeHost = hostsList.length > 0 ? (hostsList[selectedHostIndex] || hostsList[0]) : null;
-  const ports = Array.isArray(activeHost?.ports) ? activeHost.ports : [];
-  const openPorts = ports.filter((p) => p && p.state === 'open');
+  const ports: ParsedPort[] = Array.isArray(activeHost?.ports)
+    ? activeHost.ports.filter((p): p is ParsedPort => Boolean(p && typeof p === 'object'))
+    : [];
+  const openPorts = ports.filter((p) => p.state === 'open');
   const isHostUp = Boolean(activeHost && activeHost.status === 'up');
-  const confirmedWebServers = Array.isArray(webResults) ? webResults : [];
+  const confirmedWebServers = Array.isArray(webResults)
+    ? webResults.filter((w) => Boolean(w && typeof w === 'object'))
+    : [];
 
-  const osMatches = Array.isArray(activeHost?.osMatches) ? activeHost.osMatches : [];
-  const hostScripts = Array.isArray(activeHost?.hostScripts) ? activeHost.hostScripts : [];
+  const osMatches = Array.isArray(activeHost?.osMatches)
+    ? activeHost.osMatches.filter((m) => Boolean(m && typeof m === 'object'))
+    : [];
+  const hostScripts = Array.isArray(activeHost?.hostScripts)
+    ? activeHost.hostScripts.filter((s) => Boolean(s && typeof s === 'object'))
+    : [];
 
   const allScripts: { id: string; output: string; port?: string }[] = [];
   hostScripts.forEach((s) => {
-    if (s) allScripts.push({ ...s });
+    allScripts.push({ id: String(s.id || 'script'), output: String(s.output ?? '') });
   });
   ports.forEach((p) => {
-    if (p && Array.isArray(p.scripts)) {
+    if (Array.isArray(p.scripts)) {
       p.scripts.forEach((s) => {
-        if (s) allScripts.push({ ...s, port: `${p.port}/${(p.protocol || 'TCP').toUpperCase()}` });
+        if (s && typeof s === 'object') {
+          allScripts.push({
+            id: String(s.id || 'script'),
+            output: String(s.output ?? ''),
+            port: `${String(p.port || '?')}/${String(p.protocol || 'TCP').toUpperCase()}`
+          });
+        }
       });
     }
   });
@@ -271,15 +317,15 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
       return `O alvo ${activeHost?.address || target} respondeu ao escaneamento, mas NENHUMA das portas analisadas foi confirmada como aberta.`;
     }
 
-    const servicesList = openPorts.map((p) => (p?.service || 'DESCONHECIDO').toUpperCase()).filter(Boolean);
+    const servicesList = openPorts.map((p) => String(p?.service || 'DESCONHECIDO').toUpperCase()).filter(Boolean);
     const uniqueServices = Array.from(new Set(servicesList));
 
     return `O alvo ${activeHost?.address || target} respondeu ao escaneamento. Foram analisadas ${ports.length} portas, sendo ${openPorts.length} confirmada(s) aberta(s). Serviços identificados: ${uniqueServices.join(', ')}.`;
   };
 
   const getPortExplanation = (p: ParsedPort) => {
-    const svc = (p?.service || '').toLowerCase();
-    const state = (p?.state || '').toLowerCase();
+    const svc = String(p?.service || '').toLowerCase();
+    const state = String(p?.state || '').toLowerCase();
 
     if (state === 'open') {
       if (svc.includes('http') || svc.includes('web')) {
@@ -291,7 +337,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
       if (svc.includes('domain') || svc.includes('dns')) {
         return 'Serviço DNS detectado. O host aceita consultas de resolução de nomes nesta porta.';
       }
-      return `Esta porta está aceitando conexões TCP ativas e o Nmap confirmou a disponibilidade do serviço ${(p?.service || 'desconhecido').toUpperCase()}.`;
+      return `Esta porta está aceitando conexões TCP ativas e o Nmap confirmou a disponibilidade do serviço ${String(p?.service || 'desconhecido').toUpperCase()}.`;
     }
 
     if (state === 'filtered') {
@@ -444,9 +490,9 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
           <div className="grid gap-1.5 text-xs">
             {osMatches.map((osItem, idx) => (
               <div key={idx} className="bg-zinc-900/80 p-2.5 rounded-xl border border-zinc-800 flex justify-between items-center">
-                <span className="font-bold text-white">{osItem.name}</span>
+                <span className="font-bold text-white">{String(osItem?.name || 'Desconhecido')}</span>
                 <span className="text-[10px] text-emerald-400 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
-                  Acurácia: {osItem.accuracy}%
+                  Acurácia: {String(osItem?.accuracy ?? '0')}%
                 </span>
               </div>
             ))}
@@ -562,16 +608,17 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
 
           <div className="grid gap-1.5">
             {ports.map((p, idx) => {
+              const portNum = String(p?.port || '?');
               const isOpen = p?.state === 'open';
               const isFiltered = p?.state === 'filtered';
               const isExpanded = expandedPortIndex === idx;
-              const svcName = (p?.service || '').toLowerCase();
+              const svcName = String(p?.service || '').toLowerCase();
               const isWebSvc = isOpen && (svcName.includes('http') || svcName.includes('ssl') || svcName.includes('web'));
-              const hostAddr = activeHost?.address || target;
+              const hostAddr = String(activeHost?.address || target || '');
               const formattedHost = hostAddr.includes(':') && !hostAddr.startsWith('[') ? `[${hostAddr}]` : hostAddr;
-              const webUrl = isWebSvc ? `${svcName.includes('https') || svcName.includes('ssl') ? 'https' : 'http'}://${formattedHost}:${p.port}` : null;
-              const protoStr = (p?.protocol || 'TCP').toUpperCase();
-              const stateStr = (p?.state || 'closed').toUpperCase();
+              const webUrl = isWebSvc && formattedHost ? `${svcName.includes('https') || svcName.includes('ssl') ? 'https' : 'http'}://${formattedHost}:${portNum}` : null;
+              const protoStr = String(p?.protocol || 'TCP').toUpperCase();
+              const stateStr = String(p?.state || 'closed').toUpperCase();
 
               return (
                 <div
@@ -590,8 +637,8 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                   >
                     <div className="flex items-center gap-2.5 font-bold text-xs truncate">
                       <span className={`w-2 h-2 rounded-full shrink-0 ${isOpen ? 'bg-emerald-500 shadow-sm shadow-emerald-500/50' : isFiltered ? 'bg-amber-500' : 'bg-zinc-600'}`} />
-                      <span className="text-white w-20 font-mono">{p.port} / {protoStr}</span>
-                      <span className="text-emerald-400 uppercase truncate">{p?.service || 'UNKNOWN'}</span>
+                      <span className="text-white w-20 font-mono">{portNum} / {protoStr}</span>
+                      <span className="text-emerald-400 uppercase truncate">{String(p?.service || 'UNKNOWN')}</span>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
@@ -612,9 +659,9 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
 
                   {isExpanded && (
                     <div className="px-3 pb-3 pt-1 border-t border-zinc-800/80 space-y-2 text-xs">
-                      {p.product && (
+                      {p?.product && (
                         <p className="text-zinc-300">
-                          Versão/Produto: <span className="text-cyan-300 font-bold">{p.product} {p.version || ''}</span>
+                          Versão/Produto: <span className="text-cyan-300 font-bold">{String(p.product)} {String(p.version || '')}</span>
                         </p>
                       )}
 
@@ -622,7 +669,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                         {getPortExplanation(p)}
                       </p>
 
-                      {webUrl && (
+                      {webUrl && isSafeHttpUrl(webUrl) && (
                         <a
                           href={webUrl}
                           target="_blank"

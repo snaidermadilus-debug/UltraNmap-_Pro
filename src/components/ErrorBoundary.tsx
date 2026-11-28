@@ -79,21 +79,21 @@ export default class ErrorBoundary extends Component<Props, State> {
             <div className="grid grid-cols-3 gap-2 pt-2 text-[11px] font-bold">
               <button
                 onClick={this.handleReset}
-                className="p-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+                className="p-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-emerald-400 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <RefreshCw size={13} /> REINICIAR
               </button>
 
               <button
                 onClick={this.handleGoScanner}
-                className="p-2.5 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+                className="p-2.5 bg-emerald-500 hover:bg-emerald-400 text-black rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Search size={13} /> SCANNER
               </button>
 
               <button
                 onClick={this.handleGoHome}
-                className="p-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 rounded-xl flex items-center justify-center gap-1.5 transition-colors"
+                className="p-2.5 bg-zinc-900 hover:bg-zinc-800 border border-zinc-700 text-zinc-300 rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               >
                 <Home size={13} /> INÍCIO
               </button>

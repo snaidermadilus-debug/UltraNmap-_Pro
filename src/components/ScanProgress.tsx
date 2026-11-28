@@ -23,7 +23,7 @@ export default function ScanProgress({ job, onCancel, onViewDetails, cancelling 
   const [msgIndex, setMsgIndex] = useState(0);
   const [elapsed, setElapsed] = useState(0);
 
-  const status = (job?.status || 'queued').toLowerCase();
+  const status = String(job?.status || 'queued').toLowerCase();
   const isQueued = status === 'queued';
   const isRunning = status === 'running';
   const isCompleted = status === 'completed';
@@ -76,14 +76,14 @@ export default function ScanProgress({ job, onCancel, onViewDetails, cancelling 
     return 'Processando...';
   };
 
-  const parsedHosts = Array.isArray(job?.parsedData) ? job.parsedData : [];
+  const parsedHosts = Array.isArray(job?.parsedData) ? job.parsedData.filter((h) => Boolean(h && typeof h === 'object')) : [];
   const host = parsedHosts.length > 0 ? parsedHosts[0] : null;
   const isHostUp = Boolean(host && host.status === 'up');
-  const portsList = Array.isArray(host?.ports) ? host.ports : [];
-  const openPortsCount = portsList.filter((p) => p && p.state === 'open').length;
+  const portsList = Array.isArray(host?.ports) ? host.ports.filter((p) => Boolean(p && typeof p === 'object')) : [];
+  const openPortsCount = portsList.filter((p) => p.state === 'open').length;
   const servicesCount = new Set(
     portsList
-      .filter((p) => p && p.state === 'open' && p.service)
+      .filter((p) => p.state === 'open' && p.service)
       .map((p) => p.service)
   ).size;
   const webServersCount = Array.isArray(job?.webResults) ? job.webResults.length : 0;
@@ -218,6 +218,11 @@ export default function ScanProgress({ job, onCancel, onViewDetails, cancelling 
                   <span className="text-[8px] text-zinc-500 block uppercase font-bold">SERVIDORES WEB</span>
                 </div>
               </div>
+              {job?.webProbePending && (
+                <p className="text-[10px] text-purple-300 animate-pulse pt-1">
+                  Verificando cabeçalhos HTTP/HTTPS nas portas abertas...
+                </p>
+              )}
             </div>
           )}
 

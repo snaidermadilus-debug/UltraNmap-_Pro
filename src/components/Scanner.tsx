@@ -109,6 +109,7 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
   };
 
   const startScan = async () => {
+    if (loading) return;
     const cleanTarget = target.trim();
     if (!cleanTarget) {
       setErrorMsg('Informe um endereço IP, CIDR ou Hostname.');
