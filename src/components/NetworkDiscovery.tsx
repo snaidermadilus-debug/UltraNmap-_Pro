@@ -62,7 +62,7 @@ export default function NetworkDiscovery({ onSelectTarget, onSelectJob }: Networ
           return;
         }
 
-        if (res.success && res.data) {
+        if (res.success && res.data && typeof res.data === 'object' && !Array.isArray(res.data) && typeof res.data.id === 'string') {
           const job = res.data;
           if (job.status === 'completed' || job.status === 'failed' || job.status === 'cancelled') {
             setScanResult(job);

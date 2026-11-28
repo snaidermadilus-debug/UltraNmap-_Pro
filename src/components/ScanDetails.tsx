@@ -73,10 +73,12 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
         return;
       }
 
-      if (res.success && res.data) {
+      if (res.success && res.data && typeof res.data === 'object' && !Array.isArray(res.data) && typeof res.data.id === 'string') {
         setJob(res.data);
         setFetchError(null);
         setTerminalError(false);
+      } else if (res.success) {
+        setFetchError('Resposta inválida recebida do servidor ao carregar auditoria.');
       } else {
         setFetchError(res.error || 'Não foi possível carregar os dados da auditoria.');
       }
@@ -427,9 +429,9 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                       : 'bg-zinc-950 border-zinc-800 text-zinc-300 hover:border-zinc-700'
                   }`}
                 >
-                  <div className="font-mono font-bold text-xs">{h?.address || `Host ${idx + 1}`}</div>
+                  <div className="font-mono font-bold text-xs">{String(h?.address || `Host ${idx + 1}`)}</div>
                   <div className={`text-[9px] ${isSelected ? 'text-zinc-950 font-bold' : 'text-zinc-500'}`}>
-                    {h?.hostname ? h.hostname + ' · ' : ''}{openCount} portas
+                    {h?.hostname ? `${String(h.hostname)} · ` : ''}{openCount} portas
                   </div>
                 </button>
               );
@@ -476,7 +478,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
 
         {activeHost?.mac && (
           <p className="text-[10px] text-zinc-500 font-mono pt-1">
-            Endereço MAC: <span className="text-zinc-200">{activeHost.mac}</span> {activeHost.vendor ? <span className="text-cyan-400">({activeHost.vendor})</span> : ''}
+            Endereço MAC: <span className="text-zinc-200">{String(activeHost.mac)}</span> {activeHost.vendor ? <span className="text-cyan-400">({String(activeHost.vendor)})</span> : ''}
           </p>
         )}
       </div>
@@ -563,26 +565,28 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
             <Globe size={14} /> [ SERVIDORES WEB CONFIRMADOS ({confirmedWebServers.length}) ]
           </h3>
           <div className="grid gap-2.5">
-            {confirmedWebServers.map((web, idx) => (
+            {confirmedWebServers.map((web, idx) => {
+              const webUrlStr = String(web?.url || '');
+              return (
               <div key={idx} className="bg-zinc-950 p-4 rounded-2xl border border-purple-900/40 space-y-3">
-                <div className="flex justify-between items-start">
-                  <div>
-                    <span className="font-bold text-sm text-purple-200">{web.url}</span>
-                    <p className="text-[11px] text-zinc-400 mt-0.5">Título: <span className="text-white font-medium">{web.title || 'Sem título'}</span></p>
+                <div className="flex justify-between items-start gap-2">
+                  <div className="min-w-0">
+                    <span className="font-bold text-sm text-purple-200 break-all">{webUrlStr || 'URL indisponível'}</span>
+                    <p className="text-[11px] text-zinc-400 mt-0.5">Título: <span className="text-white font-medium">{String(web?.title || 'Sem título')}</span></p>
                   </div>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
-                    HTTP {web.status || 200}
+                  <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800 shrink-0">
+                    HTTP {String(web?.status || 200)}
                   </span>
                 </div>
 
                 <div className="text-[10px] text-zinc-400 space-y-0.5 bg-zinc-900 p-2.5 rounded-xl border border-zinc-800">
-                  <p>Servidor HTTP: <span className="text-zinc-200">{web.server || 'Desconhecido'}</span></p>
-                  <p>Content-Type: <span className="text-zinc-200">{web.contentType || 'N/A'}</span></p>
+                  <p>Servidor HTTP: <span className="text-zinc-200">{String(web?.server || 'Desconhecido')}</span></p>
+                  <p>Content-Type: <span className="text-zinc-200">{String(web?.contentType || 'N/A')}</span></p>
                 </div>
 
-                {isSafeHttpUrl(web.url) && (
+                {isSafeHttpUrl(webUrlStr) && (
                   <a
-                    href={web.url}
+                    href={webUrlStr}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="w-full bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs p-2.5 rounded-xl flex items-center justify-center gap-1.5 transition-colors shadow-lg shadow-purple-950/40"
@@ -591,7 +595,8 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                   </a>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

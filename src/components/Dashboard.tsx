@@ -56,8 +56,8 @@ export default function Dashboard({ setActiveTab, onSelectJob }: DashboardProps)
       }
 
       const jobs = Array.isArray(historyRes.data) ? historyRes.data : [];
-      const env = envRes.data || {};
-      const statusData = statusRes.data || {};
+      const env = envRes.data && typeof envRes.data === 'object' && !Array.isArray(envRes.data) ? envRes.data : {};
+      const statusData = statusRes.data && typeof statusRes.data === 'object' && !Array.isArray(statusRes.data) ? statusRes.data : {};
 
       let totalOpenPorts = 0;
       let totalWebServers = 0;
