@@ -10,22 +10,33 @@ export type ScanProfileId =
   | 'all'
   | 'services'
   | 'web'
-  | 'os'
-  | 'udp'
-  | 'aggressive'
+  | 'http_enum'
+  | 'ssl_audit'
   | 'vuln'
   | 'scripts'
-  | 'db'
+  | 'smb_shares'
+  | 'databases'
+  | 'remote_access'
+  | 'dns_mail'
+  | 'iot_smart'
+  | 'full_tcp'
+  | 'aggressive'
+  | 'os'
+  | 'udp'
+  | 'firewall'
+  | 'stealth_evasion'
+  | 'ssl'
   | 'iot'
   | 'smb'
-  | 'ssl'
-  | 'firewall'
+  | 'db'
   | 'stealth';
 
 export const ALLOWED_PROFILES: readonly ScanProfileId[] = [
   'discovery', 'fast', 'common', 'top1000', 'all', 'services',
-  'web', 'os', 'udp', 'aggressive', 'vuln', 'scripts',
-  'db', 'iot', 'smb', 'ssl', 'firewall', 'stealth'
+  'web', 'http_enum', 'ssl_audit', 'vuln', 'scripts',
+  'smb_shares', 'databases', 'remote_access', 'dns_mail', 'iot_smart',
+  'full_tcp', 'aggressive', 'os', 'udp', 'firewall', 'stealth_evasion',
+  'ssl', 'iot', 'smb', 'db', 'stealth'
 ] as const;
 
 export const ALLOWED_SPEEDS: readonly ScanSpeed[] = ['T2', 'T3', 'T4', 'T5'] as const;

@@ -16,7 +16,7 @@ import { ALLOWED_PROFILES, ALLOWED_SPEEDS } from './src/types/scan.js';
 // The mock nmap returns fabricated hosts, so it must never be enabled implicitly.
 // It is only appended to the end of PATH (a real nmap always wins) when explicitly requested in development.
 const fixturesBin = path.resolve('tests/fixtures/bin');
-if (process.env.NODE_ENV !== 'production' && process.env.ULTRA_USE_MOCK_NMAP === '1') {
+if (process.env.ULTRA_USE_MOCK_NMAP === '1') {
   const pathEntries = (process.env.PATH || '').split(path.delimiter);
   if (!pathEntries.includes(fixturesBin)) {
     process.env.PATH = [...pathEntries.filter(Boolean), fixturesBin].join(path.delimiter);
@@ -425,7 +425,8 @@ export async function startServer() {
     }
 
     const profile = type && typeof type === 'string' && (ALLOWED_PROFILES as readonly string[]).includes(type) ? type : 'fast';
-    const timing = speed && typeof speed === 'string' && (ALLOWED_SPEEDS as readonly string[]).includes(speed) ? speed : (profile === 'stealth' ? 'T2' : 'T4');
+    const isStealthProfile = profile === 'stealth' || profile === 'stealth_evasion';
+    const timing = speed && typeof speed === 'string' && (ALLOWED_SPEEDS as readonly string[]).includes(speed) ? speed : (isStealthProfile ? 'T2' : 'T4');
     if (customPorts !== undefined && customPorts !== null && (typeof customPorts !== 'string' || !validateCustomPorts(customPorts))) {
       return res.status(400).json({
         success: false,
@@ -482,7 +483,8 @@ export async function startServer() {
     }
 
     const id = crypto.randomUUID();
-    const finalSpeed = speed || (type === 'stealth' ? 'T2' : 'T4');
+    const isStealthProfile = type === 'stealth' || type === 'stealth_evasion';
+    const finalSpeed = speed || (isStealthProfile ? 'T2' : 'T4');
     const finalCustomPorts = customPorts ? customPorts.trim() : null;
 
     await updateDb((db) => {

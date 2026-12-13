@@ -10,14 +10,43 @@ export class NmapXmlParseError extends Error {
   }
 }
 
+function extractStructuredText(node: any): string {
+  if (!node) return '';
+  if (typeof node === 'string') return node;
+  if (Array.isArray(node)) {
+    return node.map(extractStructuredText).filter(Boolean).join('\n');
+  }
+  if (typeof node === 'object') {
+    const parts: string[] = [];
+    if (typeof node._ === 'string' && node._.trim()) {
+      parts.push(node.key ? `${node.key}: ${node._.trim()}` : node._.trim());
+    }
+    if (node.elem) {
+      const elemText = extractStructuredText(node.elem);
+      if (elemText) parts.push(elemText);
+    }
+    if (node.table) {
+      const tableText = extractStructuredText(node.table);
+      if (tableText) parts.push(tableText);
+    }
+    return parts.join('\n');
+  }
+  return '';
+}
+
 function parseScripts(scriptData: any): ParsedScript[] {
   if (!scriptData) return [];
-  const scripts = Array.isArray(scriptData) ? scriptData : [scriptData];
+  const scripts = (Array.isArray(scriptData) ? scriptData : [scriptData]).filter(Boolean);
   return scripts
-    .map((s: any) => ({
-      id: String(s.id || 'script'),
-      output: String(s.output || '')
-    }))
+    .map((s: any) => {
+      const rawOutput = typeof s.output === 'string' && s.output.trim().length > 0
+        ? s.output
+        : extractStructuredText(s);
+      return {
+        id: String(s.id || 'script'),
+        output: String(rawOutput || '')
+      };
+    })
     .filter((s) => s.output.trim().length > 0);
 }
 
@@ -97,7 +126,11 @@ export async function parseNmapXML(xml: string): Promise<ParsedHost[]> {
     const reason = host.status ? (host.status.reason || '') : '';
 
     const osMatches = parseOSMatches(host.os);
-    const hostScripts = host.hostscript ? parseScripts(host.hostscript.script) : [];
+    const hostScripts = host.hostscript
+      ? (Array.isArray(host.hostscript)
+          ? host.hostscript.flatMap((hs: any) => parseScripts(hs?.script))
+          : parseScripts(host.hostscript.script))
+      : [];
 
     let ports: ParsedPort[] = [];
     if (host.ports && host.ports.port) {

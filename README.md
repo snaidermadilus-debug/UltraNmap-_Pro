@@ -62,17 +62,17 @@ Todos os perfis recebem `-Pn`, o timing selecionado (exceto quando fixo) e `-oX 
 | `all` | Todas as portas TCP | `-p-` | ✅ CONNECT |
 | `services` | Detecção de versões de serviços | `-sV` | ✅ CONNECT |
 | `web` | Portas web mais comuns | `-p 80,443,8080,8443,8000,8888,3000,5000 -sV` | ✅ CONNECT |
-| `http_enum` | Enumeração web avançada e detecção de WAF | `-p 80,443,3000,5000,8000,8080,8443,8888`; scripts `http-headers,http-methods,http-robots.txt,http-server-header,http-waf-detect` | ✅ CONNECT |
-| `ssl_audit` | Auditoria SSL/TLS e certificados | `-p 443,8443,993,995,465,587`; scripts `ssl-enum-ciphers,ssl-cert,ssl-heartbleed` | ✅ CONNECT |
+| `http_enum` | Enumeração web avançada e detecção de WAF | `-sV -p 80,443,3000,5000,8000,8080,8443,8888 --script http-headers,http-methods,http-robots.txt,http-server-header,http-waf-detect` | ✅ CONNECT |
+| `ssl_audit` | Auditoria SSL/TLS e certificados | `-sV -p 443,8443,993,995,465,587 --script ssl-enum-ciphers,ssl-cert,ssl-heartbleed` | ✅ CONNECT |
 | `vuln` | Auditoria de vulnerabilidades via NSE | `-sV --script vuln` | ✅ CONNECT |
 | `scripts` | Scripts NSE padrão | `-sC` | ✅ CONNECT |
-| `smb_shares` | Windows, SMB e compartilhamentos | `-p 135,139,445`; scripts `smb-os-discovery,smb-enum-shares,smb-security-mode,smb2-security-mode` | ✅ CONNECT |
-| `databases` | Bancos de dados expostos | `-p 1433,1521,3306,5432,6379,9200,27017`; scripts `banner,mysql-info,mongodb-info,redis-info` | ✅ CONNECT |
-| `remote_access` | Acesso remoto: SSH, RDP, VNC e FTP | `-p 21,22,23,3389,5900,5901`; scripts `ssh2-enum-algos,ssh-auth-methods,rdp-enum-encryption,vnc-info` | ✅ CONNECT |
-| `dns_mail` | Infraestrutura DNS e e-mail | `-p 25,53,110,143,465,587,993,995`; scripts `dns-recursion,smtp-commands,smtp-open-relay` | ✅ CONNECT |
-| `iot_smart` | IoT, câmeras e embarcados | `-p 22,23,80,81,443,554,1883,5000,8000,8080,8443,8883,9000`; scripts `banner,http-title,rtsp-methods` | ✅ CONNECT |
+| `smb_shares` | Windows, SMB e compartilhamentos | `-sV -p 135,139,445 --script smb-os-discovery,smb-enum-shares,smb-security-mode,smb2-security-mode` | ✅ CONNECT |
+| `databases` | Bancos de dados expostos | `-sV -p 1433,1521,3306,5432,6379,9200,27017 --script banner,mysql-info,mongodb-info,redis-info` | ✅ CONNECT |
+| `remote_access` | Acesso remoto: SSH, RDP, VNC e FTP | `-sV -p 21,22,23,3389,5900,5901 --script ssh2-enum-algos,ssh-auth-methods,rdp-enum-encryption,vnc-info` | ✅ CONNECT |
+| `dns_mail` | Infraestrutura DNS e e-mail | `-sV -p 25,53,110,143,465,587,993,995 --script dns-recursion,smtp-commands,smtp-open-relay` | ✅ CONNECT |
+| `iot_smart` | IoT, câmeras e embarcados | `-sV -p 22,23,80,81,443,554,1883,5000,8000,8080,8443,8883,9000 --script banner,http-title,rtsp-methods` | ✅ CONNECT |
 | `aggressive` | Detecção agressiva (OS, versão e scripts) | `-A` | 🔒 ROOT |
-| `full_tcp` | Todas as portas TCP com detecção de versão | `-p- -sV --version-intensity 5`; timeout padrão de 120 min | ✅ CONNECT |
+| `full_tcp` | Todas as portas TCP (1–65535) com detecção de versão | `-p- -sV --version-intensity 5` (timeout padrão de 120 min) | ✅ CONNECT |
 | `os` | Detecção de sistema operacional | `-O` | 🔒 ROOT |
 | `udp` | Serviços UDP comuns | `-sU -p 53,123,161,1900,5353` | 🔒 ROOT |
 | `firewall` | Análise de firewall via ACK scan | `-sA` | 🔒 ROOT |
@@ -239,5 +239,4 @@ npm run typecheck
 ## 20. Limitações Conhecidas
 - Em sistemas operacionais móveis (Android/Termux), recursos de raw sockets exigem privilégios root. Sem root, o Nmap recorre automaticamente a conexões TCP Connect (`-sT`), que podem ser um pouco mais lentas que SYN Scans puros.
 - O perfil `full_tcp` varre 65.535 portas com detecção de versão e pode levar de dezenas de minutos a várias horas. O timeout padrão desse perfil é de 120 minutos quando `SCAN_TIMEOUT_MIN` não está definido; em redes lentas, aumente o valor.
-- O banco de dados em arquivo JSON é ideal para instâncias locais e de uso individual/médio; ambientes corporativos de alta escala devem considerar migração para bancos relacionais caso necessário.# UltraNmap-_Pro_B
-# UltraNmap-_Pro_B
+- O banco de dados em arquivo JSON é ideal para instâncias locais e de uso individual/médio; ambientes corporativos de alta escala devem considerar migração para bancos relacionais caso necessário.

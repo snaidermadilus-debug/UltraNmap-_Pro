@@ -82,6 +82,66 @@ async function validate() {
 
     const nonRootStealthArgs = buildNmapArgs('stealth', '192.168.1.8', 'T2');
     assert(nonRootStealthArgs.includes('-sT') && !nonRootStealthArgs.includes('-sS'), "Stealth sem root deve trocar -sS por -sT");
+
+    // 4b. 10 New Professional Profiles & Flag Composition Tests
+    console.log("\n4b. Validando os 10 novos perfis profissionais (sem root, flags e customPorts):");
+    const { ALLOWED_PROFILES } = await import('../src/types/scan.js');
+    const newProfileIds = [
+      'vuln', 'ssl_audit', 'iot_smart', 'http_enum', 'smb_shares',
+      'databases', 'remote_access', 'dns_mail', 'full_tcp', 'stealth_evasion'
+    ] as const;
+
+    assert(
+      newProfileIds.every((id) => (ALLOWED_PROFILES as readonly string[]).includes(id)),
+      "Todos os 10 novos perfis estão registrados em ALLOWED_PROFILES"
+    );
+
+    const nonRootCompatibleNew = [
+      'vuln', 'ssl_audit', 'iot_smart', 'http_enum', 'smb_shares',
+      'databases', 'remote_access', 'dns_mail', 'full_tcp'
+    ] as const;
+
+    for (const profileId of nonRootCompatibleNew) {
+      const args = buildNmapArgs(profileId, '192.168.1.50', 'T4');
+      const timingFlags = args.filter((a) => /^-T[0-5]$/.test(a));
+      assert(
+        args.includes('--unprivileged') && args.includes('-sT') && args.includes('-sV') && timingFlags.length === 1 && args.slice(-2).join(' ') === '-oX -',
+        `Perfil '${profileId}' sem root gera --unprivileged, -sT, -sV, único -T4 e -oX -`
+      );
+    }
+
+    const evasionArgs = buildNmapArgs('stealth_evasion', '192.168.1.50', 'T4');
+    const evasionTimings = evasionArgs.filter((a) => /^-T[0-5]$/.test(a));
+    assert(
+      evasionArgs.includes('--unprivileged') &&
+      evasionArgs.includes('-sT') &&
+      !evasionArgs.includes('-sS') &&
+      evasionArgs.includes('-f') &&
+      evasionArgs.includes('--data-length') &&
+      evasionArgs.includes('24') &&
+      evasionTimings.length === 1 &&
+      evasionTimings[0] === '-T2',
+      "Perfil 'stealth_evasion' sem root troca -sS por -sT, mantém -f --data-length 24 e não duplica -T2"
+    );
+
+    const customFullTcpArgs = buildNmapArgs('full_tcp', '192.168.1.50', 'T3', '80,443');
+    assert(
+      !customFullTcpArgs.includes('-p-') && customFullTcpArgs.includes('-p') && customFullTcpArgs.includes('80,443'),
+      "customPorts substitui -p- corretamente no perfil 'full_tcp'"
+    );
+
+    const customSslArgs = buildNmapArgs('ssl_audit', '192.168.1.50', 'T4', '8443');
+    assert(
+      customSslArgs.filter((a) => a === '-p').length === 1 && customSslArgs[customSslArgs.indexOf('-p') + 1] === '8443',
+      "customPorts substitui -p corretamente no perfil 'ssl_audit' sem duplicar -p"
+    );
+
+    const customVulnArgs = buildNmapArgs('vuln', '192.168.1.50', 'T4', '8080');
+    assert(
+      customVulnArgs.filter((a) => a === '-p').length === 1 && customVulnArgs[customVulnArgs.indexOf('-p') + 1] === '8080',
+      "customPorts injeta -p corretamente no perfil 'vuln'"
+    );
+
     delete process.env.FORCE_NON_ROOT;
 
     // 5. XML Parser Validation (16 Scenarios)
@@ -150,6 +210,32 @@ async function validate() {
     const xmlNoisyPrefix = `Warning: <ignore_me> before xml\n<?xml version="1.0"?><nmaprun><host><status state="down" reason="no-response"/><address addr="10.0.0.99" addrtype="ipv4"/><ports><extraports state="filtered" count="100"/></ports></host></nmaprun>`;
     const res17 = await parseNmapXML(xmlNoisyPrefix);
     assert(res17.length === 1 && res17[0].status === 'down' && res17[0].ports.length === 0, "17. Parser ignora avisos com '<' antes de <?xml e lida com host offline / extraports");
+
+    // Scenario 18: Multiple NSE scripts in <port> and <hostscript>
+    const xmlMultiNse = `<nmaprun><host><status state="up"/><address addr="10.0.0.10" addrtype="ipv4"/>
+      <hostscript>
+        <script id="smb-os-discovery" output="OS: Windows Server 2019"/>
+        <script id="smb2-security-mode" output="Message signing enabled and required"/>
+      </hostscript>
+      <ports>
+        <port protocol="tcp" portid="443">
+          <state state="open"/>
+          <service name="https" product="nginx" version="1.24.0"/>
+          <script id="ssl-cert" output="Subject: commonName=example.com"/>
+          <script id="ssl-heartbleed" output="State: NOT VULNERABLE"/>
+        </port>
+      </ports>
+    </host>
+    </nmaprun>`;
+    const res18 = await parseNmapXML(xmlMultiNse);
+    assert(
+      res18.length === 1 &&
+      res18[0].hostScripts?.length === 2 &&
+      res18[0].ports[0]?.scripts?.length === 2 &&
+      res18[0].ports[0].scripts[0].id === 'ssl-cert' &&
+      res18[0].hostScripts[1].id === 'smb2-security-mode',
+      "18. Múltiplos scripts NSE em <port> e <hostscript> são extraídos corretamente"
+    );
 
     // 6. DB Mutex Concurrency & Corrupt Recovery Test
     console.log("\n6. Validando concorrência e recuperação de banco de dados:");

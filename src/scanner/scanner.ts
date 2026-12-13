@@ -132,7 +132,7 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
   const cleanTarget = target.trim();
   const timing = speed && ['T2', 'T3', 'T4', 'T5'].includes(speed.toUpperCase())
     ? `-${speed.toUpperCase()}`
-    : (type === 'stealth' ? '-T2' : '-T4');
+    : ((type === 'stealth' || type === 'stealth_evasion') ? '-T2' : '-T4');
 
   const forceNonRoot = typeof process !== 'undefined' && process.env.FORCE_NON_ROOT === '1';
   const effectiveIsRoot = isRoot && !forceNonRoot;
@@ -149,28 +149,47 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
       args = ['-Pn', timing, '-A', cleanTarget];
       break;
     case 'vuln':
-      args = ['-Pn', timing, '--script', 'vuln', '-sV', cleanTarget];
+      args = ['-Pn', timing, '-sV', '--script', 'vuln', cleanTarget];
       break;
     case 'scripts':
       args = ['-Pn', timing, '-sC', cleanTarget];
       break;
+    case 'http_enum':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,3000,5000,8000,8080,8443,8888', '--script', 'http-headers,http-methods,http-robots.txt,http-server-header,http-waf-detect', cleanTarget];
+      break;
+    case 'databases':
     case 'db':
-      args = ['-Pn', timing, '-p', '3306,5432,27017,6379,1433', cleanTarget];
+      args = ['-Pn', timing, '-sV', '-p', '1433,1521,3306,5432,6379,9200,27017', '--script', 'banner,mysql-info,mongodb-info,redis-info', cleanTarget];
       break;
+    case 'iot_smart':
     case 'iot':
-      args = ['-Pn', timing, '-p', '554,8080,1883,37777,5000', cleanTarget];
+      args = ['-Pn', timing, '-sV', '-p', '22,23,80,81,443,554,1883,5000,8000,8080,8443,8883,9000', '--script', 'banner,http-title,rtsp-methods', cleanTarget];
       break;
+    case 'smb_shares':
     case 'smb':
-      args = ['-Pn', timing, '-p', '139,445,3389', cleanTarget];
+      args = ['-Pn', timing, '-sV', '-p', '135,139,445', '--script', 'smb-os-discovery,smb-enum-shares,smb-security-mode,smb2-security-mode', cleanTarget];
       break;
+    case 'ssl_audit':
     case 'ssl':
-      args = ['-Pn', timing, '--script', 'ssl-enum-ciphers', '-p', '443,8443', cleanTarget];
+      args = ['-Pn', timing, '-sV', '-p', '443,8443,993,995,465,587', '--script', 'ssl-enum-ciphers,ssl-cert,ssl-heartbleed', cleanTarget];
+      break;
+    case 'remote_access':
+      args = ['-Pn', timing, '-sV', '-p', '21,22,23,3389,5900,5901', '--script', 'ssh2-enum-algos,ssh-auth-methods,rdp-enum-encryption,vnc-info', cleanTarget];
+      break;
+    case 'dns_mail':
+      args = ['-Pn', timing, '-sV', '-p', '25,53,110,143,465,587,993,995', '--script', 'dns-recursion,smtp-commands,smtp-open-relay', cleanTarget];
+      break;
+    case 'full_tcp':
+      args = ['-Pn', timing, '-p-', '-sV', '--version-intensity', '5', cleanTarget];
       break;
     case 'firewall':
       args = ['-Pn', timing, '-sA', cleanTarget];
       break;
     case 'stealth':
       args = ['-Pn', timing, '-sS', cleanTarget];
+      break;
+    case 'stealth_evasion':
+      args = ['-Pn', '-sS', '-f', '--data-length', '24', '-T2', cleanTarget];
       break;
     case 'fast':
       args = ['-Pn', timing, '-F', cleanTarget];
@@ -201,11 +220,20 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
       break;
   }
 
-  // If running unprivileged (not root): swap -sS to -sT and add --unprivileged
+  // If running unprivileged (not root): swap -sS to -sT, ensure -sT on compatible TCP profiles, and add --unprivileged
   if (!effectiveIsRoot) {
     const sSIndex = args.indexOf('-sS');
     if (sSIndex !== -1) {
       args[sSIndex] = '-sT';
+    } else if (
+      type !== 'discovery' &&
+      !args.includes('-sT') &&
+      !args.includes('-sU') &&
+      !args.includes('-sA') &&
+      !args.includes('-O') &&
+      !args.includes('-A')
+    ) {
+      args.unshift('-sT');
     }
     if (!args.includes('--unprivileged') && type !== 'discovery') {
       args.unshift('--unprivileged');
@@ -445,8 +473,10 @@ async function startJobExecution(jobId: string, target: string, type: string, sp
   const MAX_STDOUT_BYTES = 5 * 1024 * 1024; // 5 MB
   const MAX_STDERR_BYTES = 256 * 1024; // 256 KB
 
-  const timeoutMin = process.env.SCAN_TIMEOUT_MIN ? Number(process.env.SCAN_TIMEOUT_MIN) : 30;
-  const timeoutMs = (Number.isNaN(timeoutMin) || timeoutMin <= 0 ? 30 : timeoutMin) * 60 * 1000;
+  const effectiveProfile = job.type || type;
+  const defaultTimeoutMin = effectiveProfile === 'full_tcp' ? 120 : 30;
+  const timeoutMin = process.env.SCAN_TIMEOUT_MIN ? Number(process.env.SCAN_TIMEOUT_MIN) : defaultTimeoutMin;
+  const timeoutMs = (Number.isNaN(timeoutMin) || timeoutMin <= 0 ? defaultTimeoutMin : timeoutMin) * 60 * 1000;
 
   const timer = setTimeout(async () => {
     console.warn(`[SCAN TIMEOUT] Job ID ${jobId} excedeu ${timeoutMin} min.`);

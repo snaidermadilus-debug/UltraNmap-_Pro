@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
   Search, Play, RefreshCw, Wifi, Monitor, Zap, ShieldAlert, Cpu,
   Terminal, Globe, Lock, Server, ShieldCheck, Database, Camera,
-  Flame, Radio, AlertTriangle, Info
+  Flame, Radio, AlertTriangle, Info, KeyRound, Mail, Layers
 } from 'lucide-react';
 import { apiFetch } from '../utils/api';
 import type { LocalNetworkInfo, ScanProfileId, ScanSpeed } from '../types/scan';
@@ -13,27 +13,31 @@ interface ScannerProps {
   initialTarget?: string;
 }
 
-const ROOT_PROFILES: readonly ScanProfileId[] = ['firewall', 'udp', 'os', 'aggressive'];
+const ROOT_PROFILES: readonly ScanProfileId[] = ['firewall', 'udp', 'os', 'aggressive', 'stealth_evasion'];
 
-const allProfiles: { id: ScanProfileId; name: string; flag: string; icon: any }[] = [
-  { id: 'fast', name: 'RÁPIDO', flag: 'FAST SCAN (-F)', icon: Zap },
-  { id: 'common', name: 'TOP 100', flag: 'TOP 100 PORTAS', icon: Server },
-  { id: 'top1000', name: 'TOP 1000', flag: 'TOP 1000 PORTAS', icon: Server },
-  { id: 'all', name: 'TODAS', flag: '1–65535 PORTAS', icon: Flame },
-  { id: 'services', name: 'SERVIÇOS', flag: 'VERSION DETECT (-sV)', icon: Cpu },
-  { id: 'web', name: 'WEB', flag: 'HTTP/HTTPS PORTS', icon: Globe },
-  { id: 'os', name: 'SISTEMA OPERACIONAL', flag: 'OS DETECTION (-O)', icon: Terminal },
-  { id: 'udp', name: 'UDP', flag: 'UDP SCAN (-sU)', icon: Radio },
-  { id: 'discovery', name: 'DESCOBERTA', flag: 'HOST DISCOVERY (-sn)', icon: Search },
-  { id: 'aggressive', name: 'AGRESSIVO', flag: 'OS + VERSÃO + SCRIPTS (-A)', icon: ShieldAlert },
-  { id: 'vuln', name: 'VULNERABILIDADES', flag: 'NSE VULN (--script vuln)', icon: ShieldAlert },
-  { id: 'scripts', name: 'SCRIPTS', flag: 'DEFAULT NSE (-sC)', icon: Terminal },
-  { id: 'db', name: 'BANCO DE DADOS', flag: 'MYSQL/PG/MONGO/REDIS', icon: Database },
-  { id: 'iot', name: 'IOT / CÂMERAS', flag: 'RTSP/MQTT (554,1883...)', icon: Camera },
-  { id: 'smb', name: 'SMB / WINDOWS', flag: 'SMB/RDP/NETBIOS (139,445)', icon: Server },
-  { id: 'ssl', name: 'SSL / TLS', flag: 'CERTIFICADOS (ssl-enum)', icon: Lock },
-  { id: 'firewall', name: 'FIREWALL', flag: 'ACK SCAN (-sA)', icon: ShieldCheck },
-  { id: 'stealth', name: 'STEALTH', flag: 'SYN LENTO (-sS -T2)', icon: Lock },
+const allProfiles: { id: ScanProfileId; name: string; flag: string; desc: string; icon: any }[] = [
+  { id: 'fast', name: 'RÁPIDO', flag: '-F', desc: '100 portas mais comuns', icon: Zap },
+  { id: 'common', name: 'TOP 100', flag: '--top-ports 100', desc: 'Top 100 portas TCP', icon: Server },
+  { id: 'top1000', name: 'TOP 1000', flag: '--top-ports 1000', desc: 'Top 1000 portas TCP', icon: Server },
+  { id: 'all', name: 'TODAS', flag: '-p-', desc: 'Todas as 65.535 portas TCP', icon: Flame },
+  { id: 'services', name: 'SERVIÇOS', flag: '-sV', desc: 'Detecção de versões', icon: Cpu },
+  { id: 'web', name: 'WEB', flag: '-p 80,443,8080... -sV', desc: 'Portas HTTP/HTTPS comuns', icon: Globe },
+  { id: 'http_enum', name: 'HTTP & WAF', flag: '-sV --script http-*', desc: 'Enumeração web e WAF', icon: Globe },
+  { id: 'ssl_audit', name: 'SSL / TLS', flag: '-sV --script ssl-*', desc: 'Cifras, certs e Heartbleed', icon: Lock },
+  { id: 'vuln', name: 'VULNERABILIDADES', flag: '-sV --script vuln', desc: 'Auditoria NSE de CVEs', icon: ShieldAlert },
+  { id: 'scripts', name: 'SCRIPTS NSE', flag: '-sC', desc: 'Scripts NSE padrão', icon: Terminal },
+  { id: 'smb_shares', name: 'SMB / SHARES', flag: '-sV --script smb-*', desc: 'Windows, SMB e shares', icon: Server },
+  { id: 'databases', name: 'BANCOS DE DADOS', flag: '-sV --script *-info', desc: 'MySQL, PG, Mongo, Redis', icon: Database },
+  { id: 'remote_access', name: 'ACESSO REMOTO', flag: '-sV --script ssh/rdp', desc: 'SSH, RDP, VNC e FTP', icon: KeyRound },
+  { id: 'dns_mail', name: 'DNS & E-MAIL', flag: '-sV --script dns/smtp', desc: 'DNS, SMTP, IMAP e POP3', icon: Mail },
+  { id: 'iot_smart', name: 'IOT / CÂMERAS', flag: '-sV --script rtsp/http', desc: 'RTSP, MQTT e embarcados', icon: Camera },
+  { id: 'full_tcp', name: 'FULL TCP (65K)', flag: '-p- -sV --version-intensity 5', desc: 'Varredura TCP completa', icon: Layers },
+  { id: 'discovery', name: 'DESCOBERTA', flag: '-sn', desc: 'Hosts ativos na rede', icon: Search },
+  { id: 'aggressive', name: 'AGRESSIVO', flag: '-A', desc: 'OS, versão e scripts', icon: ShieldAlert },
+  { id: 'os', name: 'SISTEMA OP.', flag: '-O', desc: 'Detecção de OS', icon: Terminal },
+  { id: 'udp', name: 'UDP', flag: '-sU', desc: 'DNS, NTP, SNMP e mDNS', icon: Radio },
+  { id: 'firewall', name: 'FIREWALL', flag: '-sA', desc: 'Análise de regras ACK', icon: ShieldCheck },
+  { id: 'stealth_evasion', name: 'EVASÃO STEALTH', flag: '-sS -f --data-length 24 -T2', desc: 'Fragmentação e timing lento', icon: Lock },
 ];
 
 export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: ScannerProps) {
@@ -103,7 +107,7 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
 
   const handleSelectProfile = (id: ScanProfileId) => {
     setSelectedProfile(id);
-    if (id === 'stealth') {
+    if (id === 'stealth' || id === 'stealth_evasion') {
       setSpeed('T2');
     }
   };
@@ -275,6 +279,22 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
         </div>
       )}
 
+      {/* Full TCP duration & timeout notice */}
+      {selectedProfile === 'full_tcp' && (
+        <div className="bg-cyan-950/50 border border-cyan-800/70 p-3 rounded-xl flex items-center gap-2 text-[11px] text-cyan-200 font-sans">
+          <Info size={16} className="text-cyan-400 shrink-0" />
+          <span>Varredura completa das 65.535 portas com detecção intensa de versões (15–120 min em redes reais; timeout automático de 120 min).</span>
+        </div>
+      )}
+
+      {/* Stealth Evasion root notice */}
+      {!isRoot && selectedProfile === 'stealth_evasion' && (
+        <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
+          <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+          <span>Sem root: o Nmap substitui -sS por -sT (--unprivileged), mas fragmentação (-f) exige privilégios root/CAP_NET_RAW no sistema.</span>
+        </div>
+      )}
+
       {/* Scrollable Profiles Grid (2 Columns) */}
       <div className="space-y-1.5">
         <div className="flex justify-between items-center text-[10px] font-bold text-zinc-400">
@@ -282,42 +302,47 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
           <span className="text-zinc-500">DESLIZE PARA VER MAIS ↓</span>
         </div>
 
-        <div className="max-h-64 overflow-y-auto grid grid-cols-2 gap-2 pr-1 scrollbar-thin">
+        <div className="max-h-72 overflow-y-auto grid grid-cols-2 gap-2 pr-1 scrollbar-thin">
           {allProfiles.map((p) => {
             const isSelected = selectedProfile === p.id;
             const Icon = p.icon;
             const requiresRoot = ROOT_PROFILES.includes(p.id);
-
-            let displayFlag = p.flag;
-            if (!isRoot && p.id === 'stealth') {
-              displayFlag = 'CONNECT LENTO (-sT -T2)';
-            }
+            const badgeLabel = requiresRoot ? 'ROOT' : 'CONNECT';
 
             return (
               <button
                 key={p.id}
+                type="button"
                 onClick={() => handleSelectProfile(p.id)}
-                className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between relative cursor-pointer ${
+                className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 relative cursor-pointer min-w-0 ${
                   isSelected
                     ? 'bg-emerald-400 text-black border-emerald-400 font-bold shadow-md shadow-emerald-500/20'
                     : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700 text-zinc-300'
                 }`}
               >
-                <div className="flex items-center justify-between min-w-0 mb-1">
-                  <div className="flex items-center gap-1.5 text-xs font-black truncate">
-                    <Icon size={14} className={isSelected ? 'text-black shrink-0' : 'text-emerald-400 shrink-0'} />
+                <div className="flex items-center justify-between gap-1 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-black min-w-0 truncate">
+                    <Icon size={13} className={isSelected ? 'text-black shrink-0' : 'text-emerald-400 shrink-0'} />
                     <span className="truncate">{p.name}</span>
                   </div>
 
-                  {requiresRoot && !isRoot && (
-                    <span className={`text-[8px] font-bold px-1 py-0.2 rounded border shrink-0 ${isSelected ? 'bg-black text-amber-300 border-black' : 'bg-amber-950/80 text-amber-300 border-amber-800'}`}>
-                      ROOT
-                    </span>
-                  )}
+                  <span
+                    className={`text-[8px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                      isSelected
+                        ? (requiresRoot ? 'bg-black text-amber-300 border-black' : 'bg-black text-emerald-300 border-black')
+                        : (requiresRoot ? 'bg-amber-950/80 text-amber-300 border-amber-800' : 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80')
+                    }`}
+                  >
+                    {badgeLabel}
+                  </span>
                 </div>
 
-                <div className={`text-[9px] truncate ${isSelected ? 'text-zinc-950 font-bold' : 'text-zinc-500'}`}>
-                  {displayFlag}
+                <div className={`text-[10px] leading-tight truncate font-sans ${isSelected ? 'text-zinc-950 font-semibold' : 'text-zinc-400'}`}>
+                  {p.desc}
+                </div>
+
+                <div className={`text-[9px] truncate font-mono ${isSelected ? 'text-zinc-900 font-bold' : 'text-zinc-500'}`}>
+                  {p.flag}
                 </div>
               </button>
             );

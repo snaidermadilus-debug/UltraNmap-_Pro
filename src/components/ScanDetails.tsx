@@ -530,7 +530,7 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                       </span>
                     )}
                   </div>
-                  <pre className="text-[10px] whitespace-pre-wrap font-mono overflow-x-auto bg-black/60 p-2 rounded-lg border border-zinc-800/60">
+                  <pre className="text-[10px] whitespace-pre-wrap break-words font-mono overflow-x-auto bg-black/60 p-2 rounded-lg border border-zinc-800/60">
                     {s.output}
                   </pre>
                 </div>
@@ -673,6 +673,39 @@ export default function ScanDetails({ id, onBack }: ScanDetailsProps) {
                       <p className="text-[11px] text-zinc-400 bg-zinc-900/80 p-2.5 rounded-xl border border-zinc-800 leading-relaxed font-sans">
                         {getPortExplanation(p)}
                       </p>
+
+                      {Array.isArray(p?.scripts) && p.scripts.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <span className="text-[9px] font-bold text-purple-300 uppercase tracking-wider block">
+                            Scripts NSE da porta ({p.scripts.length}):
+                          </span>
+                          {p.scripts.map((ps, sIdx) => {
+                            const psVuln = isVulnerableOutput(ps.output);
+                            return (
+                              <div
+                                key={sIdx}
+                                className={`p-2 rounded-xl border ${
+                                  psVuln
+                                    ? 'bg-rose-950/40 border-rose-800/80 text-rose-200'
+                                    : 'bg-zinc-900/70 border-zinc-800 text-zinc-300'
+                                }`}
+                              >
+                                <div className="flex justify-between items-center mb-1 text-[10px] font-bold">
+                                  <span className={psVuln ? 'text-rose-400' : 'text-purple-300'}>{ps.id}</span>
+                                  {psVuln && (
+                                    <span className="px-1.5 py-0.5 bg-rose-900 text-rose-200 text-[8px] rounded font-black border border-rose-700">
+                                      VULNERÁVEL
+                                    </span>
+                                  )}
+                                </div>
+                                <pre className="text-[10px] whitespace-pre-wrap break-words font-mono bg-black/50 p-2 rounded-lg border border-zinc-800/60">
+                                  {ps.output}
+                                </pre>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
 
                       {webUrl && isSafeHttpUrl(webUrl) && (
                         <a
