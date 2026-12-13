@@ -49,7 +49,7 @@ O **Ultra Nmap Pro** é uma solução Full-Stack robusta projetada para administ
 
 ## 2.1 Perfis de Scan Disponíveis
 
-O Ultra Nmap Pro oferece 22 perfis na interface (os 18 originais, com 5 evoluídos para versões profissionais, mais 4 novos) e mantém os IDs legados como aliases de API para não quebrar integrações existentes.
+O Ultra Nmap Pro oferece 42 perfis na interface (com suporte completo aos IDs legados como aliases na API para manter compatibilidade com integrações existentes).
 
 Todos os perfis recebem `-Pn`, o timing selecionado (exceto quando fixo) e `-oX -`. Sem root, os perfis compatíveis recebem automaticamente `-sT --unprivileged` (`CONNECT`); perfis privilegiados exibem o selo `ROOT`.
 
@@ -58,25 +58,45 @@ Todos os perfis recebem `-Pn`, o timing selecionado (exceto quando fixo) e `-oX 
 | `discovery` | Descoberta de hosts na rede local | `-sn`; sem root usa `-PS21,22,23,80,443,445,554,8080` | ✅ CONNECT |
 | `fast` | Varredura rápida das 100 portas mais comuns | `-F` | ✅ CONNECT |
 | `common` | Top 100 portas TCP | `--top-ports 100` | ✅ CONNECT |
+| `quick_top100` | Top 100 portas críticas com versão | `--top-ports 100 -sV --version-light` | ✅ CONNECT |
+| `deep_version` | Fingerprinting profundo de serviços | `--top-ports 250 -sV --version-intensity 9` | ✅ CONNECT |
 | `top1000` | Top 1000 portas TCP | `--top-ports 1000` | ✅ CONNECT |
 | `all` | Todas as portas TCP | `-p-` | ✅ CONNECT |
 | `services` | Detecção de versões de serviços | `-sV` | ✅ CONNECT |
 | `web` | Portas web mais comuns | `-p 80,443,8080,8443,8000,8888,3000,5000 -sV` | ✅ CONNECT |
 | `http_enum` | Enumeração web avançada e detecção de WAF | `-sV -p 80,443,3000,5000,8000,8080,8443,8888 --script http-headers,http-methods,http-robots.txt,http-server-header,http-waf-detect` | ✅ CONNECT |
+| `web_headers` | Cabeçalhos e segurança Web (OWASP) | `-sV -p 80,443,3000,5000,8000,8080,8443 --script http-security-headers,http-cors,http-cookie-flags,http-trace,http-git` | ✅ CONNECT |
+| `web_discovery` | Descoberta de diretórios e backups web | `-sV -p 80,443,3000,5000,8000,8080,8443 --script http-enum,http-backup-finder,http-config-backup` | ✅ CONNECT |
+| `cms_stack` | Detecção de CMS e stack web | `-sV -p 80,443,8080,8443 --script http-generator,http-php-version,http-wordpress-enum,http-drupal-enum,http-devframework` | ✅ CONNECT |
+| `intranet_dev` | Ferramentas Dev, CI/CD e repositórios | `-sV -p 80,443,3000,4000,5000,8000,8080,8081,8443,9000,9090 --script http-title,http-git,http-svn-info,banner` | ✅ CONNECT |
 | `ssl_audit` | Auditoria SSL/TLS e certificados | `-sV -p 443,8443,993,995,465,587 --script ssl-enum-ciphers,ssl-cert,ssl-heartbleed` | ✅ CONNECT |
 | `vuln` | Auditoria de vulnerabilidades via NSE | `-sV --script vuln` | ✅ CONNECT |
 | `scripts` | Scripts NSE padrão | `-sC` | ✅ CONNECT |
+| `containers_apis` | Containers, Docker e APIs | `-sV -p 80,443,2375,2376,3000,4000,5000,8000,8080,8443,9000,9090 --script banner,http-title,docker-version` | ✅ CONNECT |
+| `message_brokers` | Mensageria e filas (MQTT, RabbitMQ, Kafka) | `-sV -p 1883,5672,61613,8883,9092,15672 --script mqtt-subscribe,amqp-info,banner,http-title` | ✅ CONNECT |
 | `smb_shares` | Windows, SMB e compartilhamentos | `-sV -p 135,139,445 --script smb-os-discovery,smb-enum-shares,smb-security-mode,smb2-security-mode` | ✅ CONNECT |
+| `netbios_windows` | Dialetos SMB, MSRPC e WinRM | `-sV -p 135,139,445,5985,5986 --script smb-protocols,smb2-capabilities,msrpc-enum,http-title` | ✅ CONNECT |
+| `ldap_ad` | Active Directory, LDAP e Kerberos | `-sV -p 88,389,636,3268,3269 --script ldap-rootdse,banner` | ✅ CONNECT |
+| `file_sharing` | Compartilhamento (FTP, NFS, Rsync) | `-sV -p 21,111,873,2049 --script ftp-anon,ftp-syst,nfs-showmount,nfs-ls,rsync-list-modules` | ✅ CONNECT |
 | `databases` | Bancos de dados expostos | `-sV -p 1433,1521,3306,5432,6379,9200,27017 --script banner,mysql-info,mongodb-info,redis-info` | ✅ CONNECT |
 | `remote_access` | Acesso remoto: SSH, RDP, VNC e FTP | `-sV -p 21,22,23,3389,5900,5901 --script ssh2-enum-algos,ssh-auth-methods,rdp-enum-encryption,vnc-info` | ✅ CONNECT |
 | `dns_mail` | Infraestrutura DNS e e-mail | `-sV -p 25,53,110,143,465,587,993,995 --script dns-recursion,smtp-commands,smtp-open-relay` | ✅ CONNECT |
+| `proxy_vpn` | Proxies abertos e gateways VPN | `-sV -p 1080,1194,1723,3128,8080,8118,8888 --script banner,http-open-proxy,socks-open-proxy,pptp-version` | ✅ CONNECT |
+| `network_infra` | Roteadores, switches e infraestrutura | `-sV -p 23,179,830,2000,8291 --script banner,telnet-ntlm-info` | ✅ CONNECT |
 | `iot_smart` | IoT, câmeras e embarcados | `-sV -p 22,23,80,81,443,554,1883,5000,8000,8080,8443,8883,9000 --script banner,http-title,rtsp-methods` | ✅ CONNECT |
+| `industrial_scada` | Automação industrial e CLPs (Modbus, S7) | `-sV -p 102,502,1911,2404,4840,20000,44818 --script modbus-discover,s7-info,enip-info,banner` | ✅ CONNECT |
+| `upnp_discovery` | Dispositivos UPnP, DLNA e Zeroconf | `-sV -p 1900,2869,5000,5353,8200 --script upnp-info,dns-service-discovery,banner` | ✅ CONNECT |
+| `voip_media` | Telefonia VoIP (SIP) e streaming RTSP | `-sV -p 554,1935,5060,5061,8554 --script sip-methods,rtsp-methods,banner` | ✅ CONNECT |
+| `printers_peripherals` | Impressoras e periféricos de rede | `-sV -p 80,443,515,631,9100 --script banner,http-title` | ✅ CONNECT |
+| `game_servers` | Servidores de jogos e voz | `-sV -p 25565,27015,7777,9987 --script minecraft-info,banner` | ✅ CONNECT |
 | `aggressive` | Detecção agressiva (OS, versão e scripts) | `-A` | 🔒 ROOT |
 | `full_tcp` | Todas as portas TCP (1–65535) com detecção de versão | `-p- -sV --version-intensity 5` (timeout padrão de 120 min) | ✅ CONNECT |
 | `os` | Detecção de sistema operacional | `-O` | 🔒 ROOT |
 | `udp` | Serviços UDP comuns | `-sU -p 53,123,161,1900,5353` | 🔒 ROOT |
 | `firewall` | Análise de firewall via ACK scan | `-sA` | 🔒 ROOT |
+| `ack_firewall` | Mapeamento de firewall (TCP ACK + motivo) | `-sA -T4 --reason` | 🔒 ROOT |
 | `stealth_evasion` | Evasão com fragmentação e timing lento | `-sS -f --data-length 24 -T2` | 🔒 ROOT |
+| `xmas_stealth` | Varredura stealth Xmas Scan | `-sX -T3 --reason` | 🔒 ROOT |
 
 > **Aliases legados:** `ssl`, `iot`, `smb`, `db` e `stealth` continuam aceitos pela API e são mapeados para `ssl_audit`, `iot_smart`, `smb_shares`, `databases` e `stealth_evasion`, respectivamente. Eles não aparecem como cards separados para evitar duplicidade na interface.
 

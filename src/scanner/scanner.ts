@@ -132,7 +132,7 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
   const cleanTarget = target.trim();
   const timing = speed && ['T2', 'T3', 'T4', 'T5'].includes(speed.toUpperCase())
     ? `-${speed.toUpperCase()}`
-    : ((type === 'stealth' || type === 'stealth_evasion') ? '-T2' : '-T4');
+    : ((type === 'stealth' || type === 'stealth_evasion') ? '-T2' : (type === 'xmas_stealth' ? '-T3' : '-T4'));
 
   const forceNonRoot = typeof process !== 'undefined' && process.env.FORCE_NON_ROOT === '1';
   const effectiveIsRoot = isRoot && !forceNonRoot;
@@ -191,6 +191,66 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
     case 'stealth_evasion':
       args = ['-Pn', '-sS', '-f', '--data-length', '24', '-T2', cleanTarget];
       break;
+    case 'web_headers':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,3000,5000,8000,8080,8443', '--script', 'http-security-headers,http-cors,http-cookie-flags,http-trace,http-git', cleanTarget];
+      break;
+    case 'cms_stack':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,8080,8443', '--script', 'http-generator,http-php-version,http-wordpress-enum,http-drupal-enum,http-devframework', cleanTarget];
+      break;
+    case 'containers_apis':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,2375,2376,3000,4000,5000,8000,8080,8443,9000,9090', '--script', 'banner,http-title,docker-version', cleanTarget];
+      break;
+    case 'file_sharing':
+      args = ['-Pn', timing, '-sV', '-p', '21,111,873,2049', '--script', 'ftp-anon,ftp-syst,nfs-showmount,nfs-ls,rsync-list-modules', cleanTarget];
+      break;
+    case 'proxy_vpn':
+      args = ['-Pn', timing, '-sV', '-p', '1080,1194,1723,3128,8080,8118,8888', '--script', 'banner,http-open-proxy,socks-open-proxy,pptp-version', cleanTarget];
+      break;
+    case 'upnp_discovery':
+      args = ['-Pn', timing, '-sV', '-p', '1900,2869,5000,5353,8200', '--script', 'upnp-info,dns-service-discovery,banner', cleanTarget];
+      break;
+    case 'voip_media':
+      args = ['-Pn', timing, '-sV', '-p', '554,1935,5060,5061,8554', '--script', 'sip-methods,rtsp-methods,banner', cleanTarget];
+      break;
+    case 'printers_peripherals':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,515,631,9100', '--script', 'banner,http-title', cleanTarget];
+      break;
+    case 'quick_top100':
+      args = ['-Pn', timing, '--top-ports', '100', '-sV', '--version-light', cleanTarget];
+      break;
+    case 'ack_firewall':
+      args = ['-Pn', '-sA', '-T4', '--reason', cleanTarget];
+      break;
+    case 'web_discovery':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,3000,5000,8000,8080,8443', '--script', 'http-enum,http-backup-finder,http-config-backup', cleanTarget];
+      break;
+    case 'intranet_dev':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,3000,4000,5000,8000,8080,8081,8443,9000,9090', '--script', 'http-title,http-git,http-svn-info,banner', cleanTarget];
+      break;
+    case 'message_brokers':
+      args = ['-Pn', timing, '-sV', '-p', '1883,5672,61613,8883,9092,15672', '--script', 'mqtt-subscribe,amqp-info,banner,http-title', cleanTarget];
+      break;
+    case 'ldap_ad':
+      args = ['-Pn', timing, '-sV', '-p', '88,389,636,3268,3269', '--script', 'ldap-rootdse,banner', cleanTarget];
+      break;
+    case 'netbios_windows':
+      args = ['-Pn', timing, '-sV', '-p', '135,139,445,5985,5986', '--script', 'smb-protocols,smb2-capabilities,msrpc-enum,http-title', cleanTarget];
+      break;
+    case 'network_infra':
+      args = ['-Pn', timing, '-sV', '-p', '23,179,830,2000,8291', '--script', 'banner,telnet-ntlm-info', cleanTarget];
+      break;
+    case 'industrial_scada':
+      args = ['-Pn', timing, '-sV', '-p', '102,502,1911,2404,4840,20000,44818', '--script', 'modbus-discover,s7-info,enip-info,banner', cleanTarget];
+      break;
+    case 'game_servers':
+      args = ['-Pn', timing, '-sV', '-p', '25565,27015,7777,9987', '--script', 'minecraft-info,banner', cleanTarget];
+      break;
+    case 'deep_version':
+      args = ['-Pn', timing, '--top-ports', '250', '-sV', '--version-intensity', '9', cleanTarget];
+      break;
+    case 'xmas_stealth':
+      args = ['-Pn', '-sX', '-T3', '--reason', cleanTarget];
+      break;
     case 'fast':
       args = ['-Pn', timing, '-F', cleanTarget];
       break;
@@ -230,6 +290,7 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
       !args.includes('-sT') &&
       !args.includes('-sU') &&
       !args.includes('-sA') &&
+      !args.includes('-sX') &&
       !args.includes('-O') &&
       !args.includes('-A')
     ) {

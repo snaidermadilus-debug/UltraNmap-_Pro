@@ -2,7 +2,10 @@ import { useState, useEffect } from 'react';
 import {
   Search, Play, RefreshCw, Wifi, Monitor, Zap, ShieldAlert, Cpu,
   Terminal, Globe, Lock, Server, ShieldCheck, Database, Camera,
-  Flame, Radio, AlertTriangle, Info, KeyRound, Mail, Layers
+  Flame, Radio, AlertTriangle, Info, KeyRound, Mail, Layers,
+  Shield, Code2, Box, FolderOpen, Network, PhoneCall, Printer, Gauge,
+  FolderSearch, GitBranch, Share2, Users, MonitorCog, Router, Factory,
+  Gamepad2, Microscope, Crosshair, X
 } from 'lucide-react';
 import { apiFetch } from '../utils/api';
 import type { LocalNetworkInfo, ScanProfileId, ScanSpeed } from '../types/scan';
@@ -13,36 +16,57 @@ interface ScannerProps {
   initialTarget?: string;
 }
 
-const ROOT_PROFILES: readonly ScanProfileId[] = ['firewall', 'udp', 'os', 'aggressive', 'stealth_evasion'];
+const ROOT_PROFILES: readonly ScanProfileId[] = ['firewall', 'udp', 'os', 'aggressive', 'stealth_evasion', 'ack_firewall', 'xmas_stealth'];
 
 const allProfiles: { id: ScanProfileId; name: string; flag: string; desc: string; icon: any }[] = [
   { id: 'fast', name: 'RÁPIDO', flag: '-F', desc: '100 portas mais comuns', icon: Zap },
   { id: 'common', name: 'TOP 100', flag: '--top-ports 100', desc: 'Top 100 portas TCP', icon: Server },
+  { id: 'quick_top100', name: 'TOP 100 + VER', flag: '--top-ports 100 -sV --version-light', desc: 'Top 100 críticas + versão', icon: Gauge },
+  { id: 'deep_version', name: 'VERSÃO PROFUNDA', flag: '--top-ports 250 -sV --version-intensity 9', desc: 'Fingerprinting intenso 250p', icon: Microscope },
   { id: 'top1000', name: 'TOP 1000', flag: '--top-ports 1000', desc: 'Top 1000 portas TCP', icon: Server },
   { id: 'all', name: 'TODAS', flag: '-p-', desc: 'Todas as 65.535 portas TCP', icon: Flame },
   { id: 'services', name: 'SERVIÇOS', flag: '-sV', desc: 'Detecção de versões', icon: Cpu },
   { id: 'web', name: 'WEB', flag: '-p 80,443,8080... -sV', desc: 'Portas HTTP/HTTPS comuns', icon: Globe },
   { id: 'http_enum', name: 'HTTP & WAF', flag: '-sV --script http-*', desc: 'Enumeração web e WAF', icon: Globe },
+  { id: 'web_headers', name: 'WEB OWASP', flag: '-sV --script http-security-*', desc: 'Cabeçalhos, CORS e git', icon: Shield },
+  { id: 'web_discovery', name: 'WEB BACKUPS', flag: '-sV --script http-enum...', desc: 'Diretórios e backups web', icon: FolderSearch },
+  { id: 'cms_stack', name: 'CMS & STACK', flag: '-sV --script http-generator...', desc: 'WordPress, Drupal e PHP', icon: Code2 },
+  { id: 'intranet_dev', name: 'DEV & CI/CD', flag: '-sV -p 80..9090 --script http-git', desc: 'Repositórios, painéis e CI', icon: GitBranch },
   { id: 'ssl_audit', name: 'SSL / TLS', flag: '-sV --script ssl-*', desc: 'Cifras, certs e Heartbleed', icon: Lock },
   { id: 'vuln', name: 'VULNERABILIDADES', flag: '-sV --script vuln', desc: 'Auditoria NSE de CVEs', icon: ShieldAlert },
   { id: 'scripts', name: 'SCRIPTS NSE', flag: '-sC', desc: 'Scripts NSE padrão', icon: Terminal },
+  { id: 'containers_apis', name: 'DOCKER & APIS', flag: '-sV --script docker-version...', desc: 'Containers e portas de API', icon: Box },
+  { id: 'message_brokers', name: 'MENSAGERIA', flag: '-sV -p 1883,5672,9092,15672', desc: 'MQTT, RabbitMQ e Kafka', icon: Share2 },
   { id: 'smb_shares', name: 'SMB / SHARES', flag: '-sV --script smb-*', desc: 'Windows, SMB e shares', icon: Server },
+  { id: 'netbios_windows', name: 'MSRPC & WINRM', flag: '-sV -p 135..5986 --script smb-*', desc: 'Dialetos SMB, RPC e WinRM', icon: MonitorCog },
+  { id: 'ldap_ad', name: 'AD & LDAP', flag: '-sV -p 88,389,636,3268,3269', desc: 'Active Directory e Kerberos', icon: Users },
+  { id: 'file_sharing', name: 'FTP / NFS / RSYNC', flag: '-sV --script ftp/nfs/rsync', desc: 'Compartilhamento de arquivos', icon: FolderOpen },
   { id: 'databases', name: 'BANCOS DE DADOS', flag: '-sV --script *-info', desc: 'MySQL, PG, Mongo, Redis', icon: Database },
   { id: 'remote_access', name: 'ACESSO REMOTO', flag: '-sV --script ssh/rdp', desc: 'SSH, RDP, VNC e FTP', icon: KeyRound },
   { id: 'dns_mail', name: 'DNS & E-MAIL', flag: '-sV --script dns/smtp', desc: 'DNS, SMTP, IMAP e POP3', icon: Mail },
+  { id: 'proxy_vpn', name: 'PROXY & VPN', flag: '-sV --script *-open-proxy', desc: 'Proxies abertos e PPTP', icon: Network },
+  { id: 'network_infra', name: 'INFRA REDE', flag: '-sV -p 23,179,830,2000,8291', desc: 'Roteadores, BGP e MikroTik', icon: Router },
   { id: 'iot_smart', name: 'IOT / CÂMERAS', flag: '-sV --script rtsp/http', desc: 'RTSP, MQTT e embarcados', icon: Camera },
+  { id: 'industrial_scada', name: 'SCADA / CLPS', flag: '-sV -p 102,502,4840,44818', desc: 'Modbus, Siemens S7 e OPC', icon: Factory },
+  { id: 'upnp_discovery', name: 'UPNP & DLNA', flag: '-sV --script upnp-info...', desc: 'UPnP, DLNA e Zeroconf', icon: Radio },
+  { id: 'voip_media', name: 'VOIP & STREAM', flag: '-sV --script sip/rtsp', desc: 'Telefonia SIP e RTSP', icon: PhoneCall },
+  { id: 'printers_peripherals', name: 'IMPRESSORAS', flag: '-sV -p 80,443,515,631,9100', desc: 'Impressoras e periféricos', icon: Printer },
+  { id: 'game_servers', name: 'JOGOS & VOZ', flag: '-sV -p 25565,27015,7777,9987', desc: 'Minecraft, Source e TeamSpeak', icon: Gamepad2 },
   { id: 'full_tcp', name: 'FULL TCP (65K)', flag: '-p- -sV --version-intensity 5', desc: 'Varredura TCP completa', icon: Layers },
   { id: 'discovery', name: 'DESCOBERTA', flag: '-sn', desc: 'Hosts ativos na rede', icon: Search },
   { id: 'aggressive', name: 'AGRESSIVO', flag: '-A', desc: 'OS, versão e scripts', icon: ShieldAlert },
   { id: 'os', name: 'SISTEMA OP.', flag: '-O', desc: 'Detecção de OS', icon: Terminal },
   { id: 'udp', name: 'UDP', flag: '-sU', desc: 'DNS, NTP, SNMP e mDNS', icon: Radio },
   { id: 'firewall', name: 'FIREWALL', flag: '-sA', desc: 'Análise de regras ACK', icon: ShieldCheck },
+  { id: 'ack_firewall', name: 'ACK FIREWALL', flag: '-sA -T4 --reason', desc: 'Mapeamento ACK + motivo', icon: ShieldCheck },
   { id: 'stealth_evasion', name: 'EVASÃO STEALTH', flag: '-sS -f --data-length 24 -T2', desc: 'Fragmentação e timing lento', icon: Lock },
+  { id: 'xmas_stealth', name: 'XMAS STEALTH', flag: '-sX -T3 --reason', desc: 'Scan FIN/PSH/URG stealth', icon: Crosshair },
 ];
 
 export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: ScannerProps) {
   const [target, setTarget] = useState(initialTarget || '');
   const [selectedProfile, setSelectedProfile] = useState<ScanProfileId>('fast');
+  const [profileQuery, setProfileQuery] = useState('');
   const [speed, setSpeed] = useState<ScanSpeed>('T4');
   const [customPorts, setCustomPorts] = useState('');
   const [loading, setLoading] = useState(false);
@@ -109,8 +133,22 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
     setSelectedProfile(id);
     if (id === 'stealth' || id === 'stealth_evasion') {
       setSpeed('T2');
+    } else if (id === 'xmas_stealth') {
+      setSpeed('T3');
+    } else if (id === 'ack_firewall') {
+      setSpeed('T4');
     }
   };
+
+  const normalizedProfileQuery = profileQuery.trim().toLowerCase();
+  const filteredProfiles = normalizedProfileQuery
+    ? allProfiles.filter((p) =>
+        p.name.toLowerCase().includes(normalizedProfileQuery) ||
+        p.desc.toLowerCase().includes(normalizedProfileQuery) ||
+        p.flag.toLowerCase().includes(normalizedProfileQuery) ||
+        p.id.toLowerCase().includes(normalizedProfileQuery)
+      )
+    : allProfiles;
 
   const startScan = async () => {
     if (loading) return;
@@ -287,7 +325,7 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
         </div>
       )}
 
-      {/* Stealth Evasion root notice */}
+      {/* Stealth Evasion / ACK Firewall root notice */}
       {!isRoot && selectedProfile === 'stealth_evasion' && (
         <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
           <AlertTriangle size={16} className="text-amber-400 shrink-0" />
@@ -295,59 +333,104 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
         </div>
       )}
 
+      {!isRoot && selectedProfile === 'ack_firewall' && (
+        <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
+          <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+          <span>Sem root: a sondagem TCP ACK (-sA) exige privilégios root/CAP_NET_RAW para enviar pacotes raw.</span>
+        </div>
+      )}
+
+      {!isRoot && selectedProfile === 'xmas_stealth' && (
+        <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
+          <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+          <span>Sem root: a varredura Xmas (-sX) exige privilégios root/CAP_NET_RAW para enviar flags TCP customizadas.</span>
+        </div>
+      )}
+
       {/* Scrollable Profiles Grid (2 Columns) */}
-      <div className="space-y-1.5">
+      <div className="space-y-2">
         <div className="flex justify-between items-center text-[10px] font-bold text-zinc-400">
-          <span>PERFIS DE AUDITORIA ({allProfiles.length})</span>
+          <span>
+            PERFIS DE AUDITORIA ({normalizedProfileQuery ? `${filteredProfiles.length} / ${allProfiles.length}` : allProfiles.length})
+          </span>
           <span className="text-zinc-500">DESLIZE PARA VER MAIS ↓</span>
         </div>
 
-        <div className="max-h-72 overflow-y-auto grid grid-cols-2 gap-2 pr-1 scrollbar-thin">
-          {allProfiles.map((p) => {
-            const isSelected = selectedProfile === p.id;
-            const Icon = p.icon;
-            const requiresRoot = ROOT_PROFILES.includes(p.id);
-            const badgeLabel = requiresRoot ? 'ROOT' : 'CONNECT';
+        {/* Compact Quick Search */}
+        <div className="relative">
+          <Search size={13} className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500 pointer-events-none" />
+          <input
+            type="text"
+            value={profileQuery}
+            onChange={(e) => setProfileQuery(e.target.value)}
+            placeholder="Filtrar perfil por nome, porta ou serviço..."
+            aria-label="Filtrar perfis de auditoria"
+            className="w-full bg-zinc-950 pl-8 pr-8 py-2 rounded-xl border border-zinc-800 text-[11px] text-zinc-200 placeholder-zinc-500 focus:border-emerald-500 focus:outline-none font-sans"
+          />
+          {profileQuery && (
+            <button
+              type="button"
+              onClick={() => setProfileQuery('')}
+              aria-label="Limpar filtro de perfis"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-white p-0.5 cursor-pointer"
+            >
+              <X size={13} />
+            </button>
+          )}
+        </div>
 
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => handleSelectProfile(p.id)}
-                className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 relative cursor-pointer min-w-0 ${
-                  isSelected
-                    ? 'bg-emerald-400 text-black border-emerald-400 font-bold shadow-md shadow-emerald-500/20'
-                    : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700 text-zinc-300'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-1 min-w-0">
-                  <div className="flex items-center gap-1.5 text-[11px] font-black min-w-0 truncate">
-                    <Icon size={13} className={isSelected ? 'text-black shrink-0' : 'text-emerald-400 shrink-0'} />
-                    <span className="truncate">{p.name}</span>
+        {filteredProfiles.length === 0 ? (
+          <div className="bg-zinc-950 border border-zinc-800 rounded-xl p-4 text-center text-[11px] text-zinc-500 font-sans">
+            Nenhum perfil encontrado para "{profileQuery}".
+          </div>
+        ) : (
+          <div className="max-h-72 overflow-y-auto grid grid-cols-2 gap-2 pr-1 scrollbar-thin">
+            {filteredProfiles.map((p) => {
+              const isSelected = selectedProfile === p.id;
+              const Icon = p.icon;
+              const requiresRoot = ROOT_PROFILES.includes(p.id);
+              const badgeLabel = requiresRoot ? 'ROOT' : 'CONNECT';
+
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => handleSelectProfile(p.id)}
+                  className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 relative cursor-pointer min-w-0 ${
+                    isSelected
+                      ? 'bg-emerald-400 text-black border-emerald-400 font-bold shadow-md shadow-emerald-500/20'
+                      : 'bg-zinc-950 border-zinc-800 hover:border-zinc-700 text-zinc-300'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-1 min-w-0">
+                    <div className="flex items-center gap-1.5 text-[11px] font-black min-w-0 truncate">
+                      <Icon size={13} className={isSelected ? 'text-black shrink-0' : 'text-emerald-400 shrink-0'} />
+                      <span className="truncate">{p.name}</span>
+                    </div>
+
+                    <span
+                      className={`text-[8px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
+                        isSelected
+                          ? (requiresRoot ? 'bg-black text-amber-300 border-black' : 'bg-black text-emerald-300 border-black')
+                          : (requiresRoot ? 'bg-amber-950/80 text-amber-300 border-amber-800' : 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80')
+                      }`}
+                    >
+                      {badgeLabel}
+                    </span>
                   </div>
 
-                  <span
-                    className={`text-[8px] font-bold px-1.5 py-0.5 rounded border shrink-0 ${
-                      isSelected
-                        ? (requiresRoot ? 'bg-black text-amber-300 border-black' : 'bg-black text-emerald-300 border-black')
-                        : (requiresRoot ? 'bg-amber-950/80 text-amber-300 border-amber-800' : 'bg-emerald-950/70 text-emerald-300 border-emerald-800/80')
-                    }`}
-                  >
-                    {badgeLabel}
-                  </span>
-                </div>
+                  <div className={`text-[10px] leading-tight truncate font-sans ${isSelected ? 'text-zinc-950 font-semibold' : 'text-zinc-400'}`}>
+                    {p.desc}
+                  </div>
 
-                <div className={`text-[10px] leading-tight truncate font-sans ${isSelected ? 'text-zinc-950 font-semibold' : 'text-zinc-400'}`}>
-                  {p.desc}
-                </div>
-
-                <div className={`text-[9px] truncate font-mono ${isSelected ? 'text-zinc-900 font-bold' : 'text-zinc-500'}`}>
-                  {p.flag}
-                </div>
-              </button>
-            );
-          })}
-        </div>
+                  <div className={`text-[9px] truncate font-mono ${isSelected ? 'text-zinc-900 font-bold' : 'text-zinc-500'}`}>
+                    {p.flag}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Real-time Final Command Preview Card */}

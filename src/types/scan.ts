@@ -25,6 +25,26 @@ export type ScanProfileId =
   | 'udp'
   | 'firewall'
   | 'stealth_evasion'
+  | 'web_headers'
+  | 'cms_stack'
+  | 'containers_apis'
+  | 'file_sharing'
+  | 'proxy_vpn'
+  | 'upnp_discovery'
+  | 'voip_media'
+  | 'printers_peripherals'
+  | 'quick_top100'
+  | 'ack_firewall'
+  | 'web_discovery'
+  | 'intranet_dev'
+  | 'message_brokers'
+  | 'ldap_ad'
+  | 'netbios_windows'
+  | 'network_infra'
+  | 'industrial_scada'
+  | 'game_servers'
+  | 'deep_version'
+  | 'xmas_stealth'
   | 'ssl'
   | 'iot'
   | 'smb'
@@ -36,6 +56,10 @@ export const ALLOWED_PROFILES: readonly ScanProfileId[] = [
   'web', 'http_enum', 'ssl_audit', 'vuln', 'scripts',
   'smb_shares', 'databases', 'remote_access', 'dns_mail', 'iot_smart',
   'full_tcp', 'aggressive', 'os', 'udp', 'firewall', 'stealth_evasion',
+  'web_headers', 'cms_stack', 'containers_apis', 'file_sharing', 'proxy_vpn',
+  'upnp_discovery', 'voip_media', 'printers_peripherals', 'quick_top100', 'ack_firewall',
+  'web_discovery', 'intranet_dev', 'message_brokers', 'ldap_ad', 'netbios_windows',
+  'network_infra', 'industrial_scada', 'game_servers', 'deep_version', 'xmas_stealth',
   'ssl', 'iot', 'smb', 'db', 'stealth'
 ] as const;
 

@@ -142,6 +142,100 @@ async function validate() {
       "customPorts injeta -p corretamente no perfil 'vuln'"
     );
 
+    // 4c. Batch 2: 10 New Profiles (Web OWASP, CMS, Containers, File Sharing, Proxy/VPN, UPnP, VoIP, Printers, Top100+Ver, ACK Firewall)
+    console.log("\n4c. Validando os 10 novos perfis especializados (ALLOWLIST, sem root, customPorts e -T4 único):");
+    const batch2Ids = [
+      'web_headers', 'cms_stack', 'containers_apis', 'file_sharing', 'proxy_vpn',
+      'upnp_discovery', 'voip_media', 'printers_peripherals', 'quick_top100', 'ack_firewall'
+    ] as const;
+
+    assert(
+      batch2Ids.every((id) => (ALLOWED_PROFILES as readonly string[]).includes(id)),
+      "Todos os 10 novos perfis estão registrados em ALLOWED_PROFILES"
+    );
+
+    const batch2ConnectIds = [
+      'web_headers', 'cms_stack', 'containers_apis', 'file_sharing', 'proxy_vpn',
+      'upnp_discovery', 'voip_media', 'printers_peripherals', 'quick_top100'
+    ] as const;
+
+    for (const profileId of batch2ConnectIds) {
+      const args = buildNmapArgs(profileId, '192.168.1.60', 'T4');
+      const timingFlags = args.filter((a) => /^-T[0-5]$/.test(a));
+      assert(
+        args.includes('--unprivileged') && args.includes('-sT') && args.includes('-sV') && timingFlags.length === 1 && args.slice(-2).join(' ') === '-oX -',
+        `Perfil '${profileId}' sem root gera --unprivileged, -sT, -sV, único -T4 e -oX -`
+      );
+    }
+
+    const quickTop100CustomArgs = buildNmapArgs('quick_top100', '192.168.1.60', 'T3', '22,80,443');
+    assert(
+      !quickTop100CustomArgs.includes('--top-ports') &&
+      !quickTop100CustomArgs.includes('100') &&
+      quickTop100CustomArgs.filter((a) => a === '-p').length === 1 &&
+      quickTop100CustomArgs[quickTop100CustomArgs.indexOf('-p') + 1] === '22,80,443',
+      "customPorts substitui '--top-ports 100' por '-p 22,80,443' no perfil 'quick_top100' sem conflito"
+    );
+
+    const ackFirewallArgs = buildNmapArgs('ack_firewall', '192.168.1.60', 'T2');
+    const ackTimings = ackFirewallArgs.filter((a) => /^-T[0-5]$/.test(a));
+    assert(
+      ackFirewallArgs.includes('--unprivileged') &&
+      ackFirewallArgs.includes('-sA') &&
+      !ackFirewallArgs.includes('-sT') &&
+      ackFirewallArgs.includes('--reason') &&
+      ackTimings.length === 1 &&
+      ackTimings[0] === '-T4',
+      "Perfil 'ack_firewall' mantém -sA --reason, não duplica -T4 mesmo se outro timing for passado"
+    );
+
+    // 4d. Batch 3: 10 New Profiles (Web Backups, Dev/CI, Brokers, AD/LDAP, WinRM/MSRPC, Infra, SCADA, Games, Deep Version, Xmas)
+    console.log("\n4d. Validando os 10 novos perfis avançados (ALLOWLIST, sem root, customPorts e -T3 único):");
+    const batch3Ids = [
+      'web_discovery', 'intranet_dev', 'message_brokers', 'ldap_ad', 'netbios_windows',
+      'network_infra', 'industrial_scada', 'game_servers', 'deep_version', 'xmas_stealth'
+    ] as const;
+
+    assert(
+      batch3Ids.every((id) => (ALLOWED_PROFILES as readonly string[]).includes(id)),
+      "Todos os 10 novos perfis estão registrados em ALLOWED_PROFILES"
+    );
+
+    const batch3ConnectIds = [
+      'web_discovery', 'intranet_dev', 'message_brokers', 'ldap_ad', 'netbios_windows',
+      'network_infra', 'industrial_scada', 'game_servers', 'deep_version'
+    ] as const;
+
+    for (const profileId of batch3ConnectIds) {
+      const args = buildNmapArgs(profileId, '192.168.1.70', 'T4');
+      const timingFlags = args.filter((a) => /^-T[0-5]$/.test(a));
+      assert(
+        args.includes('--unprivileged') && args.includes('-sT') && args.includes('-sV') && timingFlags.length === 1 && args.slice(-2).join(' ') === '-oX -',
+        `Perfil '${profileId}' sem root gera --unprivileged, -sT, -sV, único -T4 e -oX -`
+      );
+    }
+
+    const deepVersionCustomArgs = buildNmapArgs('deep_version', '192.168.1.70', 'T4', '80,443,8080');
+    assert(
+      !deepVersionCustomArgs.includes('--top-ports') &&
+      !deepVersionCustomArgs.includes('250') &&
+      deepVersionCustomArgs.filter((a) => a === '-p').length === 1 &&
+      deepVersionCustomArgs[deepVersionCustomArgs.indexOf('-p') + 1] === '80,443,8080',
+      "customPorts substitui '--top-ports 250' por '-p 80,443,8080' no perfil 'deep_version' sem conflito"
+    );
+
+    const xmasStealthArgs = buildNmapArgs('xmas_stealth', '192.168.1.70', 'T5');
+    const xmasTimings = xmasStealthArgs.filter((a) => /^-T[0-5]$/.test(a));
+    assert(
+      xmasStealthArgs.includes('--unprivileged') &&
+      xmasStealthArgs.includes('-sX') &&
+      !xmasStealthArgs.includes('-sT') &&
+      xmasStealthArgs.includes('--reason') &&
+      xmasTimings.length === 1 &&
+      xmasTimings[0] === '-T3',
+      "Perfil 'xmas_stealth' mantém -sX --reason, não injeta -sT e não duplica -T3 mesmo se outro timing for passado"
+    );
+
     delete process.env.FORCE_NON_ROOT;
 
     // 5. XML Parser Validation (16 Scenarios)

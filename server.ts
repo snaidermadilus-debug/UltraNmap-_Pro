@@ -426,7 +426,8 @@ export async function startServer() {
 
     const profile = type && typeof type === 'string' && (ALLOWED_PROFILES as readonly string[]).includes(type) ? type : 'fast';
     const isStealthProfile = profile === 'stealth' || profile === 'stealth_evasion';
-    const timing = speed && typeof speed === 'string' && (ALLOWED_SPEEDS as readonly string[]).includes(speed) ? speed : (isStealthProfile ? 'T2' : 'T4');
+    const defaultTiming = isStealthProfile ? 'T2' : (profile === 'xmas_stealth' ? 'T3' : 'T4');
+    const timing = speed && typeof speed === 'string' && (ALLOWED_SPEEDS as readonly string[]).includes(speed) ? speed : defaultTiming;
     if (customPorts !== undefined && customPorts !== null && (typeof customPorts !== 'string' || !validateCustomPorts(customPorts))) {
       return res.status(400).json({
         success: false,
@@ -484,7 +485,8 @@ export async function startServer() {
 
     const id = crypto.randomUUID();
     const isStealthProfile = type === 'stealth' || type === 'stealth_evasion';
-    const finalSpeed = speed || (isStealthProfile ? 'T2' : 'T4');
+    const defaultSpeed = isStealthProfile ? 'T2' : (type === 'xmas_stealth' ? 'T3' : 'T4');
+    const finalSpeed = speed || defaultSpeed;
     const finalCustomPorts = customPorts ? customPorts.trim() : null;
 
     await updateDb((db) => {
