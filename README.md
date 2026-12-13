@@ -240,3 +240,4 @@ npm run typecheck
 - Em sistemas operacionais móveis (Android/Termux), recursos de raw sockets exigem privilégios root. Sem root, o Nmap recorre automaticamente a conexões TCP Connect (`-sT`), que podem ser um pouco mais lentas que SYN Scans puros.
 - O perfil `full_tcp` varre 65.535 portas com detecção de versão e pode levar de dezenas de minutos a várias horas. O timeout padrão desse perfil é de 120 minutos quando `SCAN_TIMEOUT_MIN` não está definido; em redes lentas, aumente o valor.
 - O banco de dados em arquivo JSON é ideal para instâncias locais e de uso individual/médio; ambientes corporativos de alta escala devem considerar migração para bancos relacionais caso necessário.# UltraNmap-_Pro_B
+# UltraNmap-_Pro_B
