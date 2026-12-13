@@ -78,7 +78,10 @@ async function validate() {
     delete process.env.FORCE_NON_ROOT;
     process.env.FORCE_NON_ROOT = '1';
     const nonRootDiscoveryArgs = buildNmapArgs('discovery', '192.168.1.0/24');
-    assert(nonRootDiscoveryArgs.includes('-PS21,22,23,80,443,445,554,8080'), "Discovery sem root deve incluir -PS...");
+    assert(
+      nonRootDiscoveryArgs.includes('--unprivileged') && nonRootDiscoveryArgs.includes('-PS21,22,23,80,443,445,554,8080'),
+      "Discovery sem root deve incluir --unprivileged e -PS..."
+    );
 
     const nonRootStealthArgs = buildNmapArgs('stealth', '192.168.1.8', 'T2');
     assert(nonRootStealthArgs.includes('-sT') && !nonRootStealthArgs.includes('-sS'), "Stealth sem root deve trocar -sS por -sT");
@@ -215,6 +218,13 @@ async function validate() {
       );
     }
 
+    const gameServersArgs = buildNmapArgs('game_servers', '192.168.1.70', 'T4');
+    assert(
+      !gameServersArgs.join(' ').includes('minecraft-info') &&
+      gameServersArgs.includes('banner,murmur-version,teamspeak2-version,ventrilo-info,quake3-info'),
+      "Perfil 'game_servers' utiliza apenas scripts NSE oficiais do Nmap"
+    );
+
     const deepVersionCustomArgs = buildNmapArgs('deep_version', '192.168.1.70', 'T4', '80,443,8080');
     assert(
       !deepVersionCustomArgs.includes('--top-ports') &&
@@ -234,6 +244,56 @@ async function validate() {
       xmasTimings.length === 1 &&
       xmasTimings[0] === '-T3',
       "Perfil 'xmas_stealth' mantém -sX --reason, não injeta -sT e não duplica -T3 mesmo se outro timing for passado"
+    );
+
+    // 4e. Batch 4: 10 New Pentest, AppSec, Red Team & Corporate Infra Profiles
+    console.log("\n4e. Validando os 10 novos perfis Pentest/AppSec/Red Team (ALLOWLIST, sem root, customPorts e -T2 único):");
+    const batch4Ids = [
+      'critical_cves', 'ad_kerberos_ldap', 'winrm_oob_mgmt', 'tls_compliance', 'http_auth_surface',
+      'k8s_devops_infra', 'perimeter_dns_smtp', 'core_routing_mgmt', 'forensic_version', 'acl_bypass_fin'
+    ] as const;
+
+    assert(
+      batch4Ids.every((id) => (ALLOWED_PROFILES as readonly string[]).includes(id)),
+      "Todos os 10 novos perfis estão registrados em ALLOWED_PROFILES"
+    );
+
+    const batch4ConnectIds = [
+      'critical_cves', 'ad_kerberos_ldap', 'winrm_oob_mgmt', 'tls_compliance', 'http_auth_surface',
+      'k8s_devops_infra', 'perimeter_dns_smtp', 'core_routing_mgmt', 'forensic_version'
+    ] as const;
+
+    for (const profileId of batch4ConnectIds) {
+      const args = buildNmapArgs(profileId, '192.168.1.80', 'T4');
+      const timingFlags = args.filter((a) => /^-T[0-5]$/.test(a));
+      assert(
+        args.includes('--unprivileged') && args.includes('-sT') && args.includes('-sV') && timingFlags.length === 1 && args.slice(-2).join(' ') === '-oX -',
+        `Perfil '${profileId}' sem root gera --unprivileged, -sT, -sV, único -T4 e -oX -`
+      );
+    }
+
+    const forensicCustomArgs = buildNmapArgs('forensic_version', '192.168.1.80', 'T4', '22,80,443');
+    assert(
+      !forensicCustomArgs.includes('--top-ports') &&
+      !forensicCustomArgs.includes('300') &&
+      forensicCustomArgs.filter((a) => a === '-p').length === 1 &&
+      forensicCustomArgs[forensicCustomArgs.indexOf('-p') + 1] === '22,80,443',
+      "customPorts substitui '--top-ports 300' por '-p 22,80,443' no perfil 'forensic_version' sem conflito"
+    );
+
+    const aclBypassArgs = buildNmapArgs('acl_bypass_fin', '192.168.1.80', 'T5');
+    const aclTimings = aclBypassArgs.filter((a) => /^-T[0-5]$/.test(a));
+    assert(
+      aclBypassArgs.includes('--unprivileged') &&
+      aclBypassArgs.includes('-sF') &&
+      !aclBypassArgs.includes('-sT') &&
+      aclBypassArgs.includes('-f') &&
+      aclBypassArgs.includes('--source-port') &&
+      aclBypassArgs.includes('53') &&
+      aclBypassArgs.includes('--reason') &&
+      aclTimings.length === 1 &&
+      aclTimings[0] === '-T2',
+      "Perfil 'acl_bypass_fin' mantém -sF -f --source-port 53 --reason, não injeta -sT e não duplica -T2 mesmo se outro timing for passado"
     );
 
     delete process.env.FORCE_NON_ROOT;

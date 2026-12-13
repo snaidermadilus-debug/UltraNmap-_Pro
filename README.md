@@ -49,7 +49,7 @@ O **Ultra Nmap Pro** é uma solução Full-Stack robusta projetada para administ
 
 ## 2.1 Perfis de Scan Disponíveis
 
-O Ultra Nmap Pro oferece 42 perfis na interface (com suporte completo aos IDs legados como aliases na API para manter compatibilidade com integrações existentes).
+O Ultra Nmap Pro oferece 52 perfis na interface (com suporte completo aos IDs legados como aliases na API para manter compatibilidade com integrações existentes).
 
 Todos os perfis recebem `-Pn`, o timing selecionado (exceto quando fixo) e `-oX -`. Sem root, os perfis compatíveis recebem automaticamente `-sT --unprivileged` (`CONNECT`); perfis privilegiados exibem o selo `ROOT`.
 
@@ -88,7 +88,7 @@ Todos os perfis recebem `-Pn`, o timing selecionado (exceto quando fixo) e `-oX 
 | `upnp_discovery` | Dispositivos UPnP, DLNA e Zeroconf | `-sV -p 1900,2869,5000,5353,8200 --script upnp-info,dns-service-discovery,banner` | ✅ CONNECT |
 | `voip_media` | Telefonia VoIP (SIP) e streaming RTSP | `-sV -p 554,1935,5060,5061,8554 --script sip-methods,rtsp-methods,banner` | ✅ CONNECT |
 | `printers_peripherals` | Impressoras e periféricos de rede | `-sV -p 80,443,515,631,9100 --script banner,http-title` | ✅ CONNECT |
-| `game_servers` | Servidores de jogos e voz | `-sV -p 25565,27015,7777,9987 --script minecraft-info,banner` | ✅ CONNECT |
+| `game_servers` | Servidores de jogos e voz | `-sV -p 25565,27015,7777,9987 --script banner,murmur-version,teamspeak2-version,ventrilo-info,quake3-info` | ✅ CONNECT |
 | `aggressive` | Detecção agressiva (OS, versão e scripts) | `-A` | 🔒 ROOT |
 | `full_tcp` | Todas as portas TCP (1–65535) com detecção de versão | `-p- -sV --version-intensity 5` (timeout padrão de 120 min) | ✅ CONNECT |
 | `os` | Detecção de sistema operacional | `-O` | 🔒 ROOT |
@@ -97,6 +97,16 @@ Todos os perfis recebem `-Pn`, o timing selecionado (exceto quando fixo) e `-oX 
 | `ack_firewall` | Mapeamento de firewall (TCP ACK + motivo) | `-sA -T4 --reason` | 🔒 ROOT |
 | `stealth_evasion` | Evasão com fragmentação e timing lento | `-sS -f --data-length 24 -T2` | 🔒 ROOT |
 | `xmas_stealth` | Varredura stealth Xmas Scan | `-sX -T3 --reason` | 🔒 ROOT |
+| `critical_cves` | Triagem de CVEs críticas e RCE | `-sV --script smb-vuln-ms17-010,http-shellshock,ssl-poodle,ssl-ccs-injection,rdp-vuln-ms12-020` | ✅ CONNECT |
+| `ad_kerberos_ldap` | Active Directory, Kerberos e LDAP | `-sV -p 53,88,135,389,445,464,636,3268,3269 --script ldap-rootdse,ldap-search,krb5-enum-users,msrpc-enum` | ✅ CONNECT |
+| `winrm_oob_mgmt` | Gerência OOB (IPMI/BMC) e WinRM | `-sV -p 135,623,5985,5986,47001 --script http-auth,http-ntlm-info,banner` | ✅ CONNECT |
+| `tls_compliance` | Conformidade TLS e chaves fracas | `-sV -p 443,636,989,990,992,993,995,8443 --script ssl-enum-ciphers,ssl-dh-params,ssl-known-key,ssl-cert` | ✅ CONNECT |
+| `http_auth_surface` | Superfície Auth, VHosts e redirects | `-sV -p 80,443,3000,4000,5000,8000,8080,8443,9000 --script http-auth-finder,http-methods,http-ntlm-info,http-open-redirect,http-vhosts` | ✅ CONNECT |
+| `k8s_devops_infra` | Kubernetes, Docker API e CI/CD | `-sV -p 2375,2376,2379,4243,6443,8080,8081,8443,9090,9100,10250 --script banner,http-title,http-git,docker-version` | ✅ CONNECT |
+| `perimeter_dns_smtp` | Perímetro DNS (AXFR) e SMTP relay | `-sV -p 25,53,465,587 --script dns-zone-transfer,dns-nsid,smtp-enum-users,smtp-ntlm-info,smtp-open-relay` | ✅ CONNECT |
+| `core_routing_mgmt` | Core de rede, BGP e SSH hostkeys | `-sV -p 22,23,161,179,830,2000,8291 --script banner,ssh-hostkey,telnet-ntlm-info` | ✅ CONNECT |
+| `forensic_version` | Fingerprinting forense (intensidade 9) | `--top-ports 300 -sV --version-intensity 9 --reason` | ✅ CONNECT |
+| `acl_bypass_fin` | Bypass de ACL/Firewall (FIN + porta 53) | `-sF -f --source-port 53 -T2 --reason` | 🔒 ROOT |
 
 > **Aliases legados:** `ssl`, `iot`, `smb`, `db` e `stealth` continuam aceitos pela API e são mapeados para `ssl_audit`, `iot_smart`, `smb_shares`, `databases` e `stealth_evasion`, respectivamente. Eles não aparecem como cards separados para evitar duplicidade na interface.
 

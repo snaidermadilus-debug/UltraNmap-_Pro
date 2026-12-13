@@ -45,6 +45,16 @@ export type ScanProfileId =
   | 'game_servers'
   | 'deep_version'
   | 'xmas_stealth'
+  | 'critical_cves'
+  | 'ad_kerberos_ldap'
+  | 'winrm_oob_mgmt'
+  | 'tls_compliance'
+  | 'http_auth_surface'
+  | 'k8s_devops_infra'
+  | 'perimeter_dns_smtp'
+  | 'core_routing_mgmt'
+  | 'forensic_version'
+  | 'acl_bypass_fin'
   | 'ssl'
   | 'iot'
   | 'smb'
@@ -60,6 +70,8 @@ export const ALLOWED_PROFILES: readonly ScanProfileId[] = [
   'upnp_discovery', 'voip_media', 'printers_peripherals', 'quick_top100', 'ack_firewall',
   'web_discovery', 'intranet_dev', 'message_brokers', 'ldap_ad', 'netbios_windows',
   'network_infra', 'industrial_scada', 'game_servers', 'deep_version', 'xmas_stealth',
+  'critical_cves', 'ad_kerberos_ldap', 'winrm_oob_mgmt', 'tls_compliance', 'http_auth_surface',
+  'k8s_devops_infra', 'perimeter_dns_smtp', 'core_routing_mgmt', 'forensic_version', 'acl_bypass_fin',
   'ssl', 'iot', 'smb', 'db', 'stealth'
 ] as const;
 

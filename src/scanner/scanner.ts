@@ -132,7 +132,7 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
   const cleanTarget = target.trim();
   const timing = speed && ['T2', 'T3', 'T4', 'T5'].includes(speed.toUpperCase())
     ? `-${speed.toUpperCase()}`
-    : ((type === 'stealth' || type === 'stealth_evasion') ? '-T2' : (type === 'xmas_stealth' ? '-T3' : '-T4'));
+    : ((type === 'stealth' || type === 'stealth_evasion' || type === 'acl_bypass_fin') ? '-T2' : (type === 'xmas_stealth' ? '-T3' : '-T4'));
 
   const forceNonRoot = typeof process !== 'undefined' && process.env.FORCE_NON_ROOT === '1';
   const effectiveIsRoot = isRoot && !forceNonRoot;
@@ -243,13 +243,43 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
       args = ['-Pn', timing, '-sV', '-p', '102,502,1911,2404,4840,20000,44818', '--script', 'modbus-discover,s7-info,enip-info,banner', cleanTarget];
       break;
     case 'game_servers':
-      args = ['-Pn', timing, '-sV', '-p', '25565,27015,7777,9987', '--script', 'minecraft-info,banner', cleanTarget];
+      args = ['-Pn', timing, '-sV', '-p', '25565,27015,7777,9987', '--script', 'banner,murmur-version,teamspeak2-version,ventrilo-info,quake3-info', cleanTarget];
       break;
     case 'deep_version':
       args = ['-Pn', timing, '--top-ports', '250', '-sV', '--version-intensity', '9', cleanTarget];
       break;
     case 'xmas_stealth':
       args = ['-Pn', '-sX', '-T3', '--reason', cleanTarget];
+      break;
+    case 'critical_cves':
+      args = ['-Pn', timing, '-sV', '--script', 'smb-vuln-ms17-010,http-shellshock,ssl-poodle,ssl-ccs-injection,rdp-vuln-ms12-020', cleanTarget];
+      break;
+    case 'ad_kerberos_ldap':
+      args = ['-Pn', timing, '-sV', '-p', '53,88,135,389,445,464,636,3268,3269', '--script', 'ldap-rootdse,ldap-search,krb5-enum-users,msrpc-enum', cleanTarget];
+      break;
+    case 'winrm_oob_mgmt':
+      args = ['-Pn', timing, '-sV', '-p', '135,623,5985,5986,47001', '--script', 'http-auth,http-ntlm-info,banner', cleanTarget];
+      break;
+    case 'tls_compliance':
+      args = ['-Pn', timing, '-sV', '-p', '443,636,989,990,992,993,995,8443', '--script', 'ssl-enum-ciphers,ssl-dh-params,ssl-known-key,ssl-cert', cleanTarget];
+      break;
+    case 'http_auth_surface':
+      args = ['-Pn', timing, '-sV', '-p', '80,443,3000,4000,5000,8000,8080,8443,9000', '--script', 'http-auth-finder,http-methods,http-ntlm-info,http-open-redirect,http-vhosts', cleanTarget];
+      break;
+    case 'k8s_devops_infra':
+      args = ['-Pn', timing, '-sV', '-p', '2375,2376,2379,4243,6443,8080,8081,8443,9090,9100,10250', '--script', 'banner,http-title,http-git,docker-version', cleanTarget];
+      break;
+    case 'perimeter_dns_smtp':
+      args = ['-Pn', timing, '-sV', '-p', '25,53,465,587', '--script', 'dns-zone-transfer,dns-nsid,smtp-enum-users,smtp-ntlm-info,smtp-open-relay', cleanTarget];
+      break;
+    case 'core_routing_mgmt':
+      args = ['-Pn', timing, '-sV', '-p', '22,23,161,179,830,2000,8291', '--script', 'banner,ssh-hostkey,telnet-ntlm-info', cleanTarget];
+      break;
+    case 'forensic_version':
+      args = ['-Pn', timing, '--top-ports', '300', '-sV', '--version-intensity', '9', '--reason', cleanTarget];
+      break;
+    case 'acl_bypass_fin':
+      args = ['-Pn', '-sF', '-f', '--source-port', '53', '-T2', '--reason', cleanTarget];
       break;
     case 'fast':
       args = ['-Pn', timing, '-F', cleanTarget];
@@ -291,12 +321,13 @@ export function buildNmapArgs(type: string, target: string, speed?: string, cust
       !args.includes('-sU') &&
       !args.includes('-sA') &&
       !args.includes('-sX') &&
+      !args.includes('-sF') &&
       !args.includes('-O') &&
       !args.includes('-A')
     ) {
       args.unshift('-sT');
     }
-    if (!args.includes('--unprivileged') && type !== 'discovery') {
+    if (!args.includes('--unprivileged')) {
       args.unshift('--unprivileged');
     }
   }

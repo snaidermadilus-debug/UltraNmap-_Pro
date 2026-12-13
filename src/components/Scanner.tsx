@@ -5,7 +5,8 @@ import {
   Flame, Radio, AlertTriangle, Info, KeyRound, Mail, Layers,
   Shield, Code2, Box, FolderOpen, Network, PhoneCall, Printer, Gauge,
   FolderSearch, GitBranch, Share2, Users, MonitorCog, Router, Factory,
-  Gamepad2, Microscope, Crosshair, X
+  Gamepad2, Microscope, Crosshair, X,
+  Bug, Key, Sliders, FileKey, Fingerprint, Container, Send, Waypoints, Radar, ShieldOff
 } from 'lucide-react';
 import { apiFetch } from '../utils/api';
 import type { LocalNetworkInfo, ScanProfileId, ScanSpeed } from '../types/scan';
@@ -16,7 +17,7 @@ interface ScannerProps {
   initialTarget?: string;
 }
 
-const ROOT_PROFILES: readonly ScanProfileId[] = ['firewall', 'udp', 'os', 'aggressive', 'stealth_evasion', 'ack_firewall', 'xmas_stealth'];
+const ROOT_PROFILES: readonly ScanProfileId[] = ['firewall', 'udp', 'os', 'aggressive', 'stealth_evasion', 'ack_firewall', 'xmas_stealth', 'acl_bypass_fin'];
 
 const allProfiles: { id: ScanProfileId; name: string; flag: string; desc: string; icon: any }[] = [
   { id: 'fast', name: 'RÁPIDO', flag: '-F', desc: '100 portas mais comuns', icon: Zap },
@@ -61,6 +62,16 @@ const allProfiles: { id: ScanProfileId; name: string; flag: string; desc: string
   { id: 'ack_firewall', name: 'ACK FIREWALL', flag: '-sA -T4 --reason', desc: 'Mapeamento ACK + motivo', icon: ShieldCheck },
   { id: 'stealth_evasion', name: 'EVASÃO STEALTH', flag: '-sS -f --data-length 24 -T2', desc: 'Fragmentação e timing lento', icon: Lock },
   { id: 'xmas_stealth', name: 'XMAS STEALTH', flag: '-sX -T3 --reason', desc: 'Scan FIN/PSH/URG stealth', icon: Crosshair },
+  { id: 'critical_cves', name: 'CVES CRÍTICAS', flag: '-sV --script ms17-010/shellshock', desc: 'Triagem de CVEs críticas e RCE', icon: Bug },
+  { id: 'ad_kerberos_ldap', name: 'AD KERBEROS/LDAP', flag: '-sV -p 53..3269 --script krb5/ldap', desc: 'Active Directory, Kerberos e LDAP', icon: Key },
+  { id: 'winrm_oob_mgmt', name: 'OOB & WINRM', flag: '-sV -p 135,623,5985..47001', desc: 'Gerência IPMI/BMC e WinRM', icon: Sliders },
+  { id: 'tls_compliance', name: 'CONFORMIDADE TLS', flag: '-sV -p 443..8443 --script ssl-*', desc: 'Cifras, DH params e chaves fracas', icon: FileKey },
+  { id: 'http_auth_surface', name: 'AUTH & VHOSTS', flag: '-sV -p 80..9000 --script http-auth*', desc: 'Superfície auth, VHosts e redirects', icon: Fingerprint },
+  { id: 'k8s_devops_infra', name: 'K8S & DEVOPS', flag: '-sV -p 2375..10250 --script docker*', desc: 'Kubernetes, Docker API e CI/CD', icon: Container },
+  { id: 'perimeter_dns_smtp', name: 'DNS AXFR & SMTP', flag: '-sV -p 25,53,465,587 --script dns/smtp', desc: 'Transferência DNS e SMTP relay', icon: Send },
+  { id: 'core_routing_mgmt', name: 'CORE & BGP/SSH', flag: '-sV -p 22,23,161,179..8291', desc: 'Core de rede, BGP e SSH hostkeys', icon: Waypoints },
+  { id: 'forensic_version', name: 'FORENSE (INT. 9)', flag: '--top-ports 300 -sV --reason', desc: 'Fingerprinting intenso 300p', icon: Radar },
+  { id: 'acl_bypass_fin', name: 'BYPASS ACL (FIN)', flag: '-sF -f --source-port 53 -T2', desc: 'Bypass de ACL/Firewall porta 53', icon: ShieldOff },
 ];
 
 export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: ScannerProps) {
@@ -131,7 +142,7 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
 
   const handleSelectProfile = (id: ScanProfileId) => {
     setSelectedProfile(id);
-    if (id === 'stealth' || id === 'stealth_evasion') {
+    if (id === 'stealth' || id === 'stealth_evasion' || id === 'acl_bypass_fin') {
       setSpeed('T2');
     } else if (id === 'xmas_stealth') {
       setSpeed('T3');
@@ -344,6 +355,20 @@ export default function Scanner({ setActiveTab, onSelectJob, initialTarget }: Sc
         <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
           <AlertTriangle size={16} className="text-amber-400 shrink-0" />
           <span>Sem root: a varredura Xmas (-sX) exige privilégios root/CAP_NET_RAW para enviar flags TCP customizadas.</span>
+        </div>
+      )}
+
+      {!isRoot && selectedProfile === 'acl_bypass_fin' && (
+        <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
+          <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+          <span>Sem root: o bypass FIN com fragmentação (-sF -f --source-port 53) exige privilégios root/CAP_NET_RAW no sistema.</span>
+        </div>
+      )}
+
+      {!isRoot && selectedProfile === 'aggressive' && (
+        <div className="bg-amber-950/50 border border-amber-800/80 p-3 rounded-xl flex items-center gap-2 text-[11px] text-amber-200 font-sans">
+          <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+          <span>Sem root: o Nmap executa -sT -sV -sC, porém detecção de OS (-O) e traceroute exigem privilégios root/CAP_NET_RAW.</span>
         </div>
       )}
 
